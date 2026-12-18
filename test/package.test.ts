@@ -7,13 +7,12 @@ import test from "node:test";
 
 const manifest = JSON.parse(readFileSync("package.json", "utf8"));
 
-test("public pi package identifies its provenance repository", () => {
+test("private pi package keeps its identity without public publish settings", () => {
   assert.equal(manifest.name, "pi-peanut");
   assert.equal(manifest.license, "MIT");
   assert.match(readFileSync("LICENSE", "utf8"), /^MIT License/);
-  assert.notEqual(manifest.private, true);
-  assert.equal(manifest.publishConfig.access, "public");
-  assert.equal(manifest.publishConfig.provenance, true);
+  assert.equal(manifest.private, true);
+  assert.equal(manifest.publishConfig, undefined);
   assert.equal(
     manifest.repository.url,
     "git+https://github.com/jwilger/peanut.git",

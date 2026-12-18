@@ -1,5 +1,5 @@
 {
-  description = "Development and release checks for pi-peanut";
+  description = "Development and local package checks for pi-peanut";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs =
@@ -60,7 +60,7 @@
             '';
             format = build "format" ''
               nixfmt --check flake.nix
-              prettier --check index.ts src test scripts/*.mjs tsconfig.json package.json .github/workflows/*.yml release-please-config.json .release-please-manifest.json
+              prettier --check index.ts src test scripts/*.mjs tsconfig.json package.json .github/workflows/*.yml
             '';
             package-check = build "package-check" "bash scripts/check-package.sh ${package}/*.tgz";
           };

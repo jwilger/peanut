@@ -9,13 +9,13 @@ which tools it can use and the engineering constraints that matter to it.
 With Nix flakes enabled, run `nix develop` from the checkout root. The shell
 provides Node, npm, pi and the locked dependencies; skip `npm ci` in this shell.
 Run `nix flake check` for the same checks as CI or `nix build .#package` for
-`result/pi-peanut-<version>.tgz`. See [development and releases](docs/releases.md)
+`result/pi-peanut-<version>.tgz`. See [private development and recovery](docs/releases.md)
 for individual targets, prerequisites and recovery.
 
 ## Try it
 
-After publication, install with `pi install npm:pi-peanut`. To try a local checkout
-without Nix, follow the steps below.
+This is a private experimental workbench. Publication is suspended; npm
+contains earlier releases only. Try a local checkout without Nix as follows.
 
 Requires Git, Node 22.24 or newer and `pi` on PATH (tested on Linux with pi
 1.10.0). In the Peanut checkout run `npm ci`. Then, from a trusted Git project:
@@ -24,7 +24,7 @@ Requires Git, Node 22.24 or newer and `pi` on PATH (tested on Linux with pi
 pi -e /absolute/path/to/peanut
 ```
 
-For persistent use, `pi install /absolute/path/to/peanut` loads that checkout.
+For persistent use, install a separate verified snapshot, not the editing tree.
 Peanut needs no server, separate TEML installation or other plugin. The default
 model must be available to a fresh child pi without other extensions.
 

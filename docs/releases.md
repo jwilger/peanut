@@ -1,110 +1,55 @@
-# Developing and releasing pi-peanut
+# Private development and recovery
 
-## Local checks
+Publication is suspended. Do not run a release, restore a trusted publisher,
+or use `npm publish`. The MIT notices and previously published packages remain.
+The former release process is historical (see `v0.4.0:docs/releases.md` in Git).
+A decision to resume distribution requires a separate review of ownership,
+licensing, confidentiality, package contents and release controls.
 
-Start in the checkout root with Nix (`nix-command` and `flakes` enabled).
-Nix only sees Git-known files in a Git checkout. Add new files to Git before
-checking them. Initial setup needs network access for the locked inputs; the
-checks themselves need no npm login, pi configuration, or model server.
+## Verify before installing
+
+Use Node 22.24+ with `npm ci`, or `nix develop` for the locked toolchain (Node
+24, npm, pi, Git, TypeScript, linters and formatters). The Nix shell links
+read-only dependencies unless a local install already exists. Don't run
+`npm ci` against that link. Initial dependency fetching requires network access.
+For a lockfile update use `npm install --package-lock-only` outside the shell;
+review dependency and flake changes before re-entering.
 
 ```sh
-nix develop
-node --version
-pi --version
 npm test
 npm run check
-exit
 nix flake check -L
-```
-
-The shell includes Node 24, npm, Git, ripgrep, Oxlint, Prettier, nixfmt,
-actionlint and ShellCheck. It links read-only `node_modules` built from the
-npm lockfile (including pi, TypeScript and tsx) and puts its binaries on PATH.
-It preserves an existing npm install with a warning. Move that directory aside
-before entering for the locked environment. To update npm dependencies, unlink
-only the Nix symlink, use `npm install --package-lock-only` with the desired
-changes, then re-enter the shell. Don't run `npm ci` against the store link.
-Update Nix inputs intentionally with `nix flake update nixpkgs` and review
-`flake.lock`. Re-run the checks after either kind of update.
-
-| Target | Purpose |
-| --- | --- |
-| `nix build .#test -L` | Entire automated suite, including workflow and negative archive tests |
-| `nix build .#typecheck` | TypeScript, no emit |
-| `nix build .#lint` | Oxlint, actionlint and ShellCheck |
-| `nix build .#format` | nixfmt and Prettier checks for source, tests, package and workflow configuration |
-| `nix build .#package` | `npm pack` into `result/pi-peanut-<version>.tgz` |
-| `nix build .#package-check -L` | Verify the built archive against the checkout, both vendor licences and versions, then load it in isolated offline pi and check both commands |
-
-`nix flake check` runs all check targets, including building the package via
-`package-check`. A single target replaces the `result` link; use `--no-link`
-if you don't need it. Linux x86-64 is the CI platform. Other declared Linux
-and macOS platforms require separate native verification.
-
-## GitHub setup
-
-The workflows assume a **public** `jwilger/peanut` repository with `main` as
-its default branch. Before enabling release automation, verify this against
-`package.json` and the publish guard in `.github/workflows/release.yml`.
-Public source is needed for npm provenance. Peanut is [MIT licensed](../LICENSE);
-the licences under `vendor/` cover vendored code only.
-
-Enable GitHub Actions, allow the pinned actions, and allow Actions to create
-pull requests under Settings → Actions → General. CI runs the same read-only
-`nix flake check` on pull requests and as a reusable job on main pushes and
-manual release retries. Protect main and review workflow changes. Protect
-`v*` tags from unauthorized creation or changes. Only Release Please requests
-repository write permissions (contents, PRs and issue labels). It uses the
-built-in GitHub token. GitHub may suppress or require approval for checks on
-bot-created PRs; if required checks don't appear, close and reopen the PR as
-a maintainer to trigger CI. Do not bypass required checks.
-
-## First publication
-
-`pi-peanut` is an unscoped public name. Confirm availability and your npm
-account's publishing rights with 2FA enabled. The manifest starts at `0.1.0`.
-If the package doesn't exist, bootstrap ownership before relying on the
-package's trusted-publisher settings. From a reviewed, clean checkout of the
-initial version, **only when explicitly ready to publish**, a maintainer can
-run the following outside CI. This first manual upload uses interactive npm
-authentication, not GitHub OIDC, and cannot claim Actions provenance.
-
-```sh
-nix flake check
+nix build .#package-check --no-link
 nix build .#package
-nix shell .#node -c npm login
-nix shell .#node -c npm publish result/pi-peanut-0.1.0.tgz --access public --no-provenance --ignore-scripts
 ```
 
-In npm package settings add a [GitHub Actions trusted publisher](https://docs.npmjs.com/trusted-publishers/):
-owner `jwilger`, repository `peanut`, workflow filename `release.yml`, no
-environment. Allow direct `npm publish`. Restrict token publishing and require
-2FA. No npm token belongs in GitHub secrets. Only the publish job gets
-`id-token: write`; it uses GitHub-hosted Linux and the flake's npm CLI to
-publish with OIDC and provenance.
+Stage intended new files first; Git-based flakes cannot see untracked files.
+The flake also offers `.#test`, `.#typecheck`, `.#lint` and `.#format`.
+Package checks inspect the exact archive, licences and versions and load the
+commands in an isolated offline pi. `result/pi-peanut-<version>.tgz` is a local
+artifact, not a release. Don't rely on the version to distinguish experimental
+revisions. Record the Git commit. Use `--no-link` for other targets to avoid
+replacing `result`.
 
-## Normal releases and recovery
+The CI definition here checks pull requests and main pushes on x86-64 Linux
+with read-only permissions. Other platforms need native checks. The previous
+Release workflow was disabled on GitHub; until an authorized push brings the
+standalone CI definition to main, only the old PR check is active there.
+Verify live GitHub workflow states and npm trusted publishers separately.
+A private repository is not a publishing control.
 
-Use Conventional Commits on main, including squash titles (`fix:`, `feat:`,
-`feat!:` or a `BREAKING CHANGE:` footer as appropriate). After checks,
-[Release Please](https://github.com/googleapis/release-please-action) opens
-or updates a release PR. Review its changelog, version, npm lock and
-`.release-please-manifest.json` together. Merge it to create `vX.Y.Z` and a
-GitHub release. The same workflow uses Release Please's outputs, not a
-second event from the GitHub token. Publication requires the checked SHA,
-latest published GitHub release tag on main, package name and version to
-agree. The publish runner validates its own Nix-built tarball before upload.
+## Keep the editing checkout separate
 
-If checks or Release Please failed before creating a release, fix the cause
-and rerun the failed job or push the correction. For a missed publication
-(including a later push racing release creation), verify the latest release
-and npm status. After correcting setup, a maintainer with authenticated GitHub
-CLI can retry **the latest released tag**, not a branch:
+Install from a versioned directory outside the editing checkout. Export a
+checked commit with `git archive`, unpack into a new empty directory, and
+install the locked dependencies there with `npm ci --ignore-scripts`. Keep
+the last known-good tree and dependencies intact. Never point pi at two
+Peanut sources at once. Inspect `pi list` before changing package sources.
 
-```sh
-gh workflow run release.yml --ref vX.Y.Z
-```
-
-This reruns checks and skips release creation. An existing npm version is a
-no-op. Registry errors other than 404 stop the job. Never move a release tag
-or overwrite a published version: ship code fixes through another release PR.
+For recovery, launch `pi --no-extensions -e /absolute/path/to/known-good`
+to bypass normal discovery. To switch persistently, remove **only** the
+current Peanut source with `pi remove <source>` and use `pi install` with
+the absolute known-good directory. Restart pi or `/reload`, verify the
+commands, and reselect a role if needed. Do not reset personal settings,
+provider logins or model policy. Keep a backup of package selection before
+changes; never restore unrelated stale settings over more recent edits.

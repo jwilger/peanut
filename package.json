@@ -7,10 +7,7 @@
     "type": "git",
     "url": "git+https://github.com/jwilger/peanut.git"
   },
-  "publishConfig": {
-    "access": "public",
-    "provenance": true
-  },
+  "private": true,
   "files": [
     "index.ts",
     "src",
