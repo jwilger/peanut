@@ -65,6 +65,16 @@ test("runs isolated pi with only requested tools and preserves verifier lines an
   assert.ok(history.some((line) => line.includes("read item")));
 });
 
+test("marks usage incomplete for a done finish-only stream", async (t) => {
+  const options = fixture(t, `finish(${JSON.stringify(done)})`);
+  assert.deepEqual(await child(options), {
+    ...done,
+    cost: 0,
+    tokens: 0,
+    usageIncomplete: true,
+  });
+});
+
 for (const status of ["blocked", "refused"]) {
   test(`preserves ${status} and keeps project context when requested`, async (t) => {
     const result = {
@@ -81,6 +91,7 @@ for (const status of ["blocked", "refused"]) {
       ...result,
       cost: 0,
       tokens: 0,
+      usageIncomplete: true,
     });
   });
 }
@@ -108,6 +119,28 @@ for (const [name, script, reason] of [
     assert.ok(result.tokens >= 10 && result.cost >= 0.25);
   });
 }
+
+test("preserves measured usage but marks it incomplete after a truncated JSON stream", async (t) => {
+  const options = fixture(
+    t,
+    `
+    assistant('toolUse');
+    finish(${JSON.stringify(done)});
+    process.stdout.write('{"type":"message_end","message":');`,
+  );
+  const { status, summary, cost, tokens, usageIncomplete } =
+    await child(options);
+  assert.equal(status, "failed");
+  assert.match(summary, /invalid pi JSON stream/i);
+  assert.deepEqual(
+    { cost, tokens, usageIncomplete },
+    {
+      cost: 0.25,
+      tokens: 10,
+      usageIncomplete: true,
+    },
+  );
+});
 
 test("finish terminates the loop and exposes the result in details", async () => {
   type Tool = {

@@ -22,7 +22,9 @@ export type CatalogModel = {
 };
 export type Answers = {
   local?: string;
-  subscription?: string;
+  // Exact covered provider/id entries; a bare provider is a preference only.
+  subscriptions?: string[];
+  providers?: string[];
   priority: "quality" | "economy";
 };
 export type Existing = {
@@ -46,7 +48,7 @@ const price = (m: CatalogModel) => m.cost?.input;
 /** Pure decision: ordered capability tiers from the user's answers. */
 export function recommend(
   available: CatalogModel[],
-  { local, subscription, priority }: Answers,
+  { local, subscriptions, providers, priority }: Answers,
   current: string | undefined,
   minContext: number,
 ): Recommendation | undefined {
@@ -54,44 +56,86 @@ export function recommend(
     (m) => m.reasoning && m.contextWindow >= minContext,
   );
   if (!usable.length) return undefined;
+  const covered = new Set(subscriptions ?? []);
+  const providerPref = new Set(providers ?? []);
   const reasons: string[] = [];
+  const leads = new Map<string, string[]>();
+  const byPriority = (a: CatalogModel, b: CatalogModel) => {
+    if (priority === "quality") {
+      // Larger context is headroom, not a quality rating; price does not predict quality.
+      return b.contextWindow - a.contextWindow;
+    }
+    const x = price(a),
+      y = price(b);
+    if (x === undefined) return y === undefined ? 0 : 1;
+    if (y === undefined) return -1;
+    return x - y;
+  };
   const tier = (
     name: string,
     preference: string | undefined,
     source: string,
     matches: (m: CatalogModel) => boolean,
+    ordered?: CatalogModel[],
   ) => {
-    const preferred = usable.filter(matches).slice(0, MAX_PER_TIER);
+    const preferred = ordered ?? usable.filter(matches).slice(0, MAX_PER_TIER);
+    const fallbacks = usable.filter((m) => !matches(m)).sort(byPriority);
+    const choices = [...preferred, ...fallbacks]
+      .slice(0, MAX_PER_TIER)
+      .map(key);
+    const leader = choices[0];
+    leads.set(leader, [...(leads.get(leader) ?? []), name]);
     reasons.push(
       preferred.length
         ? `${name}: ${preferred.map(key).join(", ")} first (${source}).`
         : `${name}: ${preference ? `no eligible match for ${source} ${preference}` : `no ${source} specified`}; using fallbacks.`,
     );
-    const fallbacks = usable
-      .filter((m) => !matches(m))
-      .sort((a, b) => {
-        if (priority === "quality") {
-          // Larger context is headroom, not a quality rating; price does not predict quality.
-          return b.contextWindow - a.contextWindow;
-        }
-        const x = price(a),
-          y = price(b);
-        if (x === undefined) return y === undefined ? 0 : 1;
-        if (y === undefined) return -1;
-        return x - y;
-      });
-    return [...preferred, ...fallbacks].slice(0, MAX_PER_TIER).map(key);
+    return choices;
   };
+  const coveredModels = usable
+    .filter((m) => covered.has(key(m)))
+    .sort(byPriority);
   const capability = {
     light: tier("Light", local, "local model", (m) => key(m) === local),
     standard: tier(
       "Standard",
-      subscription,
+      subscriptions?.join(", ") ?? providers?.join(", "),
       "subscription provider",
-      (m) => m.provider === subscription,
+      (m) => covered.has(key(m)) || providerPref.has(m.provider),
+      [
+        ...coveredModels,
+        ...usable
+          .filter((m) => !covered.has(key(m)) && providerPref.has(m.provider))
+          .sort(byPriority),
+      ].slice(0, MAX_PER_TIER),
     ),
     strong: tier("Strong", current, "session model", (m) => key(m) === current),
   };
+  // A model that leads several tiers needs a reason beyond the tier lists.
+  // A fallback can lead a tier when no explicit preference fits.
+  for (const [id, names] of leads) {
+    if (names.length < 2) continue;
+    const why =
+      usable.length === 1
+        ? "the only eligible reasoning model"
+        : "the first eligible choice under the preferences and fallback priority above, not proof of equal capability";
+    reasons.push(
+      `${id} leads multiple tiers (${names.join(", ")}) because it is ${why}.`,
+    );
+  }
+  // State each suggested model's own context and price (or unknown price) so
+  // the preview is not just bare IDs.
+  for (const id of new Set(Object.values(capability).flat())) {
+    const m = available.find((x) => key(x) === id);
+    if (!m) continue;
+    reasons.push(
+      `${id}: ${m.contextWindow.toLocaleString("en-US")} context, ${
+        price(m) === undefined
+          ? "price unknown"
+          : `$${price(m)} input price per million tokens`
+      }.`,
+    );
+  }
   reasons.push(
     priority === "economy"
       ? "Fallbacks use lower listed input prices first, with unknown prices last and catalogue order for ties. Price is a heuristic, not a billing estimate: subscription limits and local running costs are not known."
@@ -147,7 +191,10 @@ export function readExisting(path: string): Existing | ConfigurationError {
 export function prepareChange(
   path: string,
   baseline: Existing,
-  updates: { capability: Recommendation["capability"] },
+  updates: {
+    capability: Recommendation["capability"];
+    subscriptions?: string[];
+  },
 ): Change | ConfigurationError {
   const merged = { ...baseline.object, ...updates };
   try {

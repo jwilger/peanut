@@ -31,11 +31,13 @@ model must be available to a fresh child pi without other extensions.
 ### First run
 
 1. Type `/peanut` for help. In an interactive session run `/peanut setup`.
-   Enter a local `provider/id` your hardware can run and a subscription provider
-   if applicable (blank for neither). Peanut uses pi's available reasoning models
+   Enter a local `provider/id` your hardware can run. List subscription-covered
+   `provider/id` entries separated by commas (`subscriptions` in personal JSON).
+   A bare provider is a preference, not evidence of coverage. Blank retains prior
+   coverage; `clear` removes it. Peanut uses pi's available reasoning models
    with room for the largest role prompt. It prefers your local choice for light,
-   subscription provider for standard, and session model for strong. Quality
-   orders fallbacks by context headroom, economy by listed input price. Neither
+   covered choices for standard, and session model for strong. Quality orders
+   covered choices and fallbacks by context headroom, economy by input price. Neither
    predicts task success. Review up to three candidates per tier before saving.
    Rerunning replaces the capability lists, not explicit role overrides.
 2. From a trusted project root run `/peanut init`. It reads package scripts,
@@ -68,7 +70,11 @@ model must be available to a fresh child pi without other extensions.
   a trial only for lower cost, time **and** tokens per verified result with no
   worse verification, retry or escalation rates. Failed work counts. The report
   never changes routing. Estimates are not bills or remaining subscription
-  quota. Explicit `warmup` labels (`cold` or `warm`) are shown separately;
+  quota. Covered calls count child launches and classifier invocations matching
+  your list, not individual API requests. Their token totals are observed usage,
+  not a provider's quota meter. Earlier logs can't establish coverage. Missing
+  usage or zero cost/token totals prevent cost-based recommendations.
+  Explicit `warmup` labels (`cold` or `warm`) are shown separately;
   pi does not supply them by default, so slow starts remain unknown.
 
 See [the onboarding trial](docs/onboarding.md) for real results and limitations.

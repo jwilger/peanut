@@ -41,6 +41,7 @@ const thinking = T.Union([
 const mappingSchema = T.Object(
   {
     classifier: T.Optional(model),
+    subscriptions: T.Optional(T.Array(model, list)),
     capability: T.Optional(
       T.Partial(T.Record(tier, T.Array(model, list)), closed),
     ),

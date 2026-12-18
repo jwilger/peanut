@@ -7,6 +7,7 @@ type Needs = {
 type Thinking = ReturnType<ExtensionAPI["getThinkingLevel"]>;
 export type Mapping = {
   classifier?: string;
+  subscriptions?: string[];
   roles?: Record<string, Partial<Needs>>;
   capability?: Partial<Record<Needs["capability"], string[]>>;
   effort?: Partial<Record<Needs["effort"], Thinking>>;
@@ -104,6 +105,12 @@ export type Measurement = {
   ms: number;
   verified: boolean;
   warmup?: "cold" | "warm";
+  // Optional measurement detail: usageIncomplete marks a run whose token and
+  // cost readings are partial; subscriptionCalls/Tokens record observed
+  // subscription usage when the provider reports it.
+  usageIncomplete?: true;
+  subscriptionCalls?: number;
+  subscriptionTokens?: number;
 };
 const MIN_RUNS = 3;
 type Totals = {
@@ -117,6 +124,7 @@ type Totals = {
   tokens: number;
   cost: number;
   ms: number;
+  incomplete: boolean;
 };
 const totals = (key: string, group: Measurement[]): Totals => {
   const [role, model, thinking] = key.split(" ");
@@ -131,6 +139,10 @@ const totals = (key: string, group: Measurement[]): Totals => {
     tokens: group.reduce((a, r) => a + r.tokens, 0),
     cost: group.reduce((a, r) => a + r.cost, 0),
     ms: group.reduce((a, r) => a + r.ms, 0),
+    // A legacy zero is a missing reading even when other runs have usage.
+    incomplete: group.some(
+      (r) => r.usageIncomplete || r.cost <= 0 || r.tokens <= 0,
+    ),
   };
 };
 const perVerified = (t: Totals) =>
@@ -177,10 +189,32 @@ export function report(rows: Measurement[]) {
       })
       .join(", ");
     const verifiedRates = perVerified(t);
-    const rates = verifiedRates
-      ? `$${verifiedRates.cost.toFixed(2)}, ${(verifiedRates.ms / 1000).toFixed(1)}s, ${Math.round(verifiedRates.tokens)} tokens per verified`
-      : "no per-verified rates; no run verified";
-    return `${key}: ${t.verified}/${t.runs} verified; retries ${t.retries}; escalations ${t.escalations}; ${t.tokens} tokens; $${t.cost.toFixed(2)}; ${(t.ms / 1000).toFixed(1)}s; ${rates}${warmups ? `; ${warmups}` : ""}`;
+    const rates = t.incomplete
+      ? "per-verified rates unknown (usage incomplete)"
+      : verifiedRates
+        ? `$${verifiedRates.cost.toFixed(2)}, ${(verifiedRates.ms / 1000).toFixed(1)}s, ${Math.round(verifiedRates.tokens)} tokens per verified`
+        : "no per-verified rates; no run verified";
+    // Partial usage readings must not masquerade as measured totals.
+    const usage = t.incomplete
+      ? "tokens unknown; cost unknown (usage incomplete)"
+      : `${t.tokens} tokens; $${t.cost.toFixed(2)}`;
+    const covered = group.filter(
+      (r) =>
+        r.subscriptionCalls !== undefined || r.subscriptionTokens !== undefined,
+    );
+    const observed = (
+      field: "subscriptionCalls" | "subscriptionTokens",
+      unit: string,
+    ) => {
+      const readings = covered.flatMap((r) => r[field] ?? []);
+      return readings.length
+        ? `${readings.reduce((sum, n) => sum + n, 0)} measured subscription ${unit}`
+        : `subscription ${unit} unknown`;
+    };
+    const coverage = covered.length
+      ? `; observed subscription usage: ${observed("subscriptionCalls", "calls")}, ${observed("subscriptionTokens", "tokens")}; plan limits unknown`
+      : "; subscription coverage unknown";
+    return `${key}: ${t.verified}/${t.runs} verified; retries ${t.retries}; escalations ${t.escalations}; ${usage}; ${(t.ms / 1000).toFixed(1)}s; ${rates}${coverage}${warmups ? `; ${warmups}` : ""}`;
   });
   const advice: string[] = [];
   let compared = false;
@@ -191,13 +225,16 @@ export function report(rows: Measurement[]) {
       );
       continue;
     }
+    // Incomplete usage readings cannot support a trial or a comparison.
+    if (t.incomplete) continue;
     let hasPeer = false;
     for (const [j, p] of all.entries()) {
       if (
         p.model === t.model ||
         p.role !== t.role ||
         p.thinking !== t.thinking ||
-        p.runs < MIN_RUNS
+        p.runs < MIN_RUNS ||
+        p.incomplete
       )
         continue;
       hasPeer = true;

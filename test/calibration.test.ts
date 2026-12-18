@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { report, type Measurement } from "../src/models.ts";
 
-type Run = Measurement & { warmup?: "cold" | "warm" };
+type Run = Measurement & {
+  warmup?: "cold" | "warm";
+  usageIncomplete?: true;
+  subscriptionCalls?: number;
+  subscriptionTokens?: number;
+};
 
 const run = (overrides: Partial<Run> = {}): Run => ({
   role: "maker",
@@ -155,4 +160,99 @@ test("report does not recommend a faster peer at equal cost per verified run", (
     ),
   ]);
   assert.doesNotMatch(advice, trialOf("lean"), advice);
+});
+
+test("report distinguishes measured subscription coverage from unknown usage and limits", () => {
+  const lean = run({
+    model: "example/lean",
+    tokens: 100,
+    cost: 0.01,
+    ms: 1000,
+  });
+  const steady = runs(run());
+  const complete = report([...steady, ...runs(lean)]);
+  assert.match(
+    complete,
+    trialOf("lean"),
+    "the control must qualify for a trial",
+  );
+
+  const incomplete = report([
+    ...steady,
+    ...runs(lean, 2),
+    { ...lean, usageIncomplete: true } satisfies Run,
+  ]);
+  const measured = report([
+    run({
+      model: "example/recorded",
+      subscriptionCalls: 2,
+      subscriptionTokens: 70,
+    }),
+    run({
+      model: "example/recorded",
+      subscriptionCalls: 3,
+      subscriptionTokens: 90,
+    }),
+    run({ model: "example/legacy" }),
+  ]);
+  const rowFor = (text: string, model: string) =>
+    text
+      .split("\n")
+      .find(
+        (line) =>
+          line.includes(`example/${model}`) &&
+          /\bmaker\b.*\bmedium\b/i.test(line),
+      ) ?? "";
+  const partialRow = rowFor(incomplete, "lean");
+  const coveredRow = rowFor(measured, "recorded");
+  const legacyRow = rowFor(measured, "legacy");
+  const unknown =
+    /\b(?:unknown|unavailable|not (?:known|recorded|measured))\b/i;
+  const unknownMetric = (row: string, metric: RegExp) =>
+    row
+      .split(/;|,\s+|\.\s+/)
+      .some((part) => metric.test(part) && unknown.test(part));
+  const checks: [string, boolean, string][] = [
+    [
+      "one incomplete row suppresses the otherwise supported trial",
+      !trialOf("lean").test(incomplete) && !trialOf("steady").test(incomplete),
+      incomplete,
+    ],
+    [
+      "incomplete usage marks token and cost totals unknown",
+      unknownMetric(partialRow, /\busage(?:\s+totals?)?\b/i) ||
+        (unknownMetric(partialRow, /\btokens?\b/i) &&
+          unknownMetric(partialRow, /\bcost\b/i)),
+      partialRow,
+    ],
+    [
+      "covered model reports 5 measured subscription calls and 160 measured subscription tokens",
+      /\b(?:subscription|coverage|covered)\b/i.test(coveredRow) &&
+        /\b5\s+(?:\w+\s+){0,2}calls?\b|\bcalls?\s*[:=]\s*5\b/i.test(
+          coveredRow,
+        ) &&
+        /\b160\s+(?:\w+\s+){0,2}tokens?\b|\btokens?\s*[:=]\s*160\b/i.test(
+          coveredRow,
+        ),
+      coveredRow,
+    ],
+    [
+      "plan limits are explicitly unknown, even with measured coverage",
+      measured
+        .split("\n")
+        .some((line) => unknownMetric(line, /\b(?:quota|limits?)\b/i)),
+      measured,
+    ],
+    [
+      "historical rows without coverage metadata show unknown subscription coverage",
+      unknownMetric(legacyRow, /\b(?:subscription|coverage|covered)\b/i),
+      legacyRow,
+    ],
+  ];
+  assert.deepEqual(
+    checks
+      .filter(([, pass]) => !pass)
+      .map(([label, , observed]) => `${label}; observed ${observed}`),
+    [],
+  );
 });

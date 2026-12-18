@@ -60,11 +60,39 @@ const human = question(
   "Settled or purely technical matters",
 );
 
+export type Judgment = {
+  incomplete: boolean;
+  risk: boolean;
+  human: boolean;
+  minorPass: boolean;
+  cost: number;
+  tokens: number;
+  // Set when the classifier ran but did not report usage; a missing reading
+  // is not a measured zero.
+  usageIncomplete?: true;
+};
+
+// Resolves the configured classifier without calling it, so callers can tell
+// an unavailable classifier from one that actually ran.
+export function classifierModel(
+  ctx: ExtensionContext,
+  classifier: string | undefined,
+) {
+  if (!classifier) return undefined;
+  const slash = classifier.indexOf("/");
+  if (slash < 1 || slash === classifier.length - 1) return undefined;
+  return ctx.modelRegistry.findOfType(
+    "classifier",
+    classifier.slice(0, slash),
+    classifier.slice(slash + 1),
+  );
+}
+
 export async function triage(
   ctx: ExtensionContext,
   classifier: string | undefined,
   state: Record<string, unknown>,
-) {
+): Promise<Judgment> {
   const uncertain = {
     incomplete: false,
     risk: false,
@@ -73,9 +101,8 @@ export async function triage(
     cost: 0,
     tokens: 0,
   };
-  if (!classifier) return uncertain;
-  const slash = classifier.indexOf("/");
-  if (slash < 1 || slash === classifier.length - 1) return uncertain;
+  const model = classifierModel(ctx, classifier);
+  if (!model) return uncertain;
 
   const questions: Request["questions"] =
     "brief" in state
@@ -84,12 +111,6 @@ export async function triage(
         ? { minorPass }
         : { human };
   try {
-    const model = ctx.modelRegistry.findOfType(
-      "classifier",
-      classifier.slice(0, slash),
-      classifier.slice(slash + 1),
-    );
-    if (!model) return uncertain;
     const result = await ctx.modelRegistry.classify(
       model,
       {
@@ -99,10 +120,15 @@ export async function triage(
       { signal: ctx.signal },
     );
     const usage = {
-      cost: result.usage?.cost.total ?? 0,
+      cost: result.usage?.cost?.total ?? 0,
       tokens: result.usage?.totalTokens ?? 0,
     };
-    if (result.stopReason !== "stop") return { ...uncertain, ...usage };
+    const measured =
+      typeof result.usage?.totalTokens !== "number" ||
+      typeof result.usage?.cost?.total !== "number"
+        ? { ...usage, usageIncomplete: true as const }
+        : usage;
+    if (result.stopReason !== "stop") return { ...uncertain, ...measured };
 
     function probability(key: string) {
       const answer = questions[key] && result.answers[key];
@@ -119,9 +145,9 @@ export async function triage(
       risk: Object.keys(risks).some((key) => probability(key) >= 0.7),
       human: probability("human") >= 0.7,
       minorPass: probability("minorPass") >= 0.7,
-      ...usage,
+      ...measured,
     };
   } catch {
-    return uncertain;
+    return { ...uncertain, usageIncomplete: true };
   }
 }

@@ -44,3 +44,21 @@ two setup inputs with blanks, chose quality and confirmed the JSON. We then
 confirmed init against a disposable package with test/check scripts and a test
 directory. Both files were written in the fixture and models explained the
 resulting capability choices. This tested pi's UI protocol, not a provider call.
+
+## Completion audit follow-up
+
+The first audit found weak subscription recommendations, no usage attribution
+and missing readings treated as zero. Sol wrote red setup and report cases;
+implementation escalated from Qwen to Sol (76 green). A second Sol regression
+exercised child, classifier and dispatch telemetry, including a same-provider
+repair outside coverage. The implementation reached 77 green but verification
+found finish-only streams still looked measured. Sol strengthened the contract
+for done, blocked and refused (three red); Qwen repaired it (78 green). The
+coordinator added a red/green explanation case for a single eligible fallback.
+An isolated pi RPC rerun confirmed that the preview listed input price units,
+approval saved exact coverage, init and models worked and historical report
+rows retained unknown coverage. No provider quota or warmup state was inferred.
+Astra review caught two more partial-reading cases: a missing classifier cost
+could discard a positive judgment, and truncated child JSON could leave partial
+usage looking complete. Peanut reproduced both (78 green, two red) and fixed
+them (80 green), retaining observed tokens without claiming full usage.

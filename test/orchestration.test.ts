@@ -9,6 +9,8 @@ import type { Settings } from "../index.ts";
 import { loadRoles } from "../src/runtime.ts";
 import { run } from "../src/session.ts";
 import { snapshot } from "../src/checks.ts";
+import { child } from "../src/child.ts";
+import { triage } from "../src/triage.ts";
 
 function fixture(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), "contract-"));
@@ -54,6 +56,7 @@ function fixture(t: TestContext) {
   return {
     start,
     cwd,
+    ctx,
     calls,
     checks,
     settings,
@@ -112,6 +115,160 @@ test("repair preserves bounded observations; verifier gets applicable rules once
   assert.equal(f.metrics().cost, 1.5);
   assert.equal(f.metrics().tokens, 36);
   assert.equal(f.metrics().attempts, 2);
+});
+
+test("runtime telemetry distinguishes measured subscription usage from missing usage", async (t) => {
+  const worker = "fixture/covered-worker";
+  const repair = "fixture/unrelated";
+  const verifier = "fixture/covered-verifier";
+  const classifier = "fixture/judge";
+  const actual = [];
+
+  for (const scenario of [
+    "measured",
+    "child missing",
+    "classifier missing",
+  ] as const) {
+    const f = fixture(t);
+    const childMissing = scenario === "child missing";
+    const classifierMissing = scenario === "classifier missing";
+    const model = {};
+    let classifications = 0;
+    Object.assign(f.ctx, {
+      modelRegistry: {
+        findOfType: () => model,
+        classify: async () => {
+          classifications++;
+          return { stopReason: "stop", answers: {} };
+        },
+      },
+    });
+    Object.assign(f.settings.mapping, {
+      subscriptions: [worker, verifier],
+      classifier: classifierMissing ? classifier : undefined,
+    });
+    f.settings.choose = (role) => ({
+      model:
+        role.name === "verifier" ? verifier : f.calls.length ? repair : worker,
+      thinking: "medium",
+      tier: role.needs.capability,
+      effort: role.needs.effort,
+      source: "fixture",
+      skipped: [],
+    });
+
+    const judgment: { cost: number; tokens: number; usageIncomplete?: true } =
+      await triage(f.ctx, f.settings.mapping.classifier, {
+        summary: "settled",
+      });
+    if (classifierMissing) assert.equal(classifications, 1);
+    else
+      assert.deepEqual(
+        [classifications, judgment.cost, judgment.tokens],
+        [0, 0, 0],
+      );
+
+    const models: string[] = [];
+    let childUsageIncomplete: true | undefined;
+    const result = await f.start(async (options) => {
+      models.push(options.model);
+      if (options.model === repair) {
+        writeFileSync(join(f.cwd, "checked"), "");
+        return { ...done("repaired"), tokens: 97 };
+      }
+      const isWorker = options.model === worker;
+      if (isWorker) writeFileSync(join(f.cwd, "implemented"), "");
+      const finished = done(
+        isWorker
+          ? "Evidence: implemented:1 Unverified: none"
+          : "1 PASS source:1\n2 PASS source:2",
+      );
+      if (!childMissing) return { ...finished, tokens: isWorker ? 11 : 19 };
+      if (isWorker) {
+        const details = { status: finished.status, summary: finished.summary };
+        const events = [
+          {
+            type: "message_end",
+            message: { role: "assistant", stopReason: "toolUse" },
+          },
+          {
+            type: "tool_execution_end",
+            toolName: "finish",
+            isError: false,
+            result: { details },
+          },
+        ];
+        writeFileSync(
+          join(f.cwd, "pi"),
+          `#!${process.execPath}\nconsole.log(${JSON.stringify(events.map((event) => JSON.stringify(event)).join("\n"))});\n`,
+          { mode: 0o700 },
+        );
+        const path = process.env.PATH;
+        process.env.PATH = `${f.cwd}:${path ?? ""}`;
+        try {
+          const observed: Awaited<ReturnType<typeof child>> & {
+            usageIncomplete?: true;
+          } = await child(options);
+          assert.equal(observed.status, "done", observed.summary);
+          assert.equal(observed.summary, finished.summary);
+          childUsageIncomplete = observed.usageIncomplete;
+        } finally {
+          if (path === undefined) delete process.env.PATH;
+          else process.env.PATH = path;
+        }
+      }
+      // Supply the session with an explicitly incomplete child reading even
+      // when the child adapter itself fails to flag the missing usage.
+      return {
+        ...finished,
+        cost: 0,
+        tokens: 0,
+        usageIncomplete: true as const,
+      };
+    });
+    assert.equal(result.status, "done", result.summary);
+    assert.deepEqual(models, [worker, repair, verifier]);
+    if (classifierMissing) assert.ok(classifications > 1);
+    else assert.equal(classifications, 0);
+    const row = f.metrics();
+    assert.equal(row.verified, true);
+    assert.equal(row.tokens, childMissing ? 97 : 127);
+    actual.push({
+      scenario,
+      childUsageIncomplete,
+      classifierUsageIncomplete: judgment.usageIncomplete,
+      usageIncomplete: row.usageIncomplete,
+      subscriptionCalls: row.subscriptionCalls,
+      subscriptionTokens: row.subscriptionTokens,
+    });
+  }
+
+  assert.deepEqual(actual, [
+    {
+      scenario: "measured",
+      childUsageIncomplete: undefined,
+      classifierUsageIncomplete: undefined,
+      usageIncomplete: undefined,
+      subscriptionCalls: 2,
+      subscriptionTokens: 30,
+    },
+    {
+      scenario: "child missing",
+      childUsageIncomplete: true,
+      classifierUsageIncomplete: undefined,
+      usageIncomplete: true,
+      subscriptionCalls: 2,
+      subscriptionTokens: undefined,
+    },
+    {
+      scenario: "classifier missing",
+      childUsageIncomplete: undefined,
+      classifierUsageIncomplete: true,
+      usageIncomplete: true,
+      subscriptionCalls: 2,
+      subscriptionTokens: 30,
+    },
+  ]);
 });
 
 test("interactive completion verifies against facilitator rules without spawning another author", async (t) => {

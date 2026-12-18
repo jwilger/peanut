@@ -16,7 +16,7 @@ import {
   type Ports,
   type Role,
 } from "./runtime.ts";
-import { triage } from "./triage.ts";
+import { triage, classifierModel } from "./triage.ts";
 
 type Baseline = Awaited<ReturnType<typeof snapshot>>;
 type Interactive = { base: Baseline; summary: string };
@@ -204,11 +204,29 @@ export async function run(
     ms: 0,
     verified: false,
   };
-  function record<T extends { cost: number; tokens: number }>(usage: T) {
+  function record<
+    T extends { cost: number; tokens: number; usageIncomplete?: true },
+  >(usage: T) {
+    if (usage.usageIncomplete) row.usageIncomplete = true;
     row.cost += usage.cost;
     row.tokens += usage.tokens;
     return usage;
   }
+  // Subscription coverage is only claimed for models the owner listed; calls
+  // count every covered launch, tokens only while every covered reading is
+  // measured.
+  let coveredCalls = 0;
+  let coveredTokens = 0;
+  let coveredUnknown = false;
+  const cover = (
+    model: string | undefined,
+    usage: { tokens: number; usageIncomplete?: true },
+  ) => {
+    if (!model || !s.mapping.subscriptions?.includes(model)) return;
+    coveredCalls++;
+    if (usage.usageIncomplete) coveredUnknown = true;
+    else coveredTokens += usage.tokens;
+  };
   const launch: Launch = async (agent, task, options = {}) => {
     signal?.throwIfAborted();
     const pick = s.choose(
@@ -219,20 +237,24 @@ export async function run(
     );
     if (agent === role && row.attempts === 1) Object.assign(row, pick);
     row.checks.push(`${agent.name} ${pick.model} ${pick.thinking}`);
-    return record(
-      await spawn({
-        cwd,
-        ...pick,
-        tools: agent.tools,
-        context: s.context(agent),
-        signal,
-        observe: options.observe,
-        prompt: `${agent.prompt}\n${task}`,
-      }),
-    );
+    const result = await spawn({
+      cwd,
+      ...pick,
+      tools: agent.tools,
+      context: s.context(agent),
+      signal,
+      observe: options.observe,
+      prompt: `${agent.prompt}\n${task}`,
+    });
+    cover(pick.model, result);
+    return record(result);
   };
   const judge: Judge = async (state) => {
-    const answer = record(await triage(ctx, s.mapping.classifier, state));
+    const answer = await triage(ctx, s.mapping.classifier, state);
+    // Only a classifier that resolved and ran counts as an actual call.
+    if (classifierModel(ctx, s.mapping.classifier))
+      cover(s.mapping.classifier, answer);
+    record(answer);
     if (s.mapping.classifier) {
       const flags = (
         ["incomplete", "risk", "human", "minorPass"] as const
@@ -315,6 +337,10 @@ export async function run(
     return outcome;
   } finally {
     row.ms = Date.now() - start;
+    if (s.mapping.subscriptions?.length) {
+      row.subscriptionCalls = coveredCalls;
+      if (!coveredUnknown) row.subscriptionTokens = coveredTokens;
+    }
     await appendFile(s.log, `${JSON.stringify(row)}\n`, { mode: 0o600 }).catch(
       (error) =>
         console.error("Peanut measurement unavailable:", error.message),

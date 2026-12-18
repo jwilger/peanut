@@ -21,18 +21,29 @@ type Result = {
   summary: string;
   cost: number;
   tokens: number;
+  // Set when pi reported assistant turns without usage readings; a missing
+  // reading is not a measured zero.
+  usageIncomplete?: true;
 };
 const extension = fileURLToPath(new URL("./result-tool.ts", import.meta.url));
 
 export async function child(options: Options): Promise<Result> {
   const { cwd, model, thinking, tools, context, prompt, signal } = options;
   const usage = { cost: 0, tokens: 0 };
-  const failed = (summary: string): Result => ({
+  let usageIncomplete = false;
+  let measured = false;
+  // A failure without a complete assistant reading did not measure zero.
+  const failed = (
+    summary: string,
+    incomplete: boolean = usageIncomplete || !measured,
+  ): Result => ({
     status: "failed",
     summary: summary.slice(0, 4096),
     ...usage,
+    ...(incomplete ? { usageIncomplete: true as const } : {}),
   });
-  if (signal?.aborted) return failed("Child aborted");
+  // The child never launched, so zero usage is exact here.
+  if (signal?.aborted) return failed("Child aborted", false);
   const args = [
     "--mode",
     "json",
@@ -74,6 +85,12 @@ export async function child(options: Options): Promise<Result> {
         const { usage: turn, stopReason, errorMessage } = event.message;
         usage.tokens += turn?.totalTokens ?? 0;
         usage.cost += turn?.cost?.total ?? 0;
+        if (
+          typeof turn?.totalTokens !== "number" ||
+          typeof turn?.cost?.total !== "number"
+        )
+          usageIncomplete = true;
+        else measured = true;
         // Pi may retry a failed turn before settling.
         assistantError = ["error", "aborted", "length"].includes(stopReason)
           ? errorMessage || `Assistant stopped: ${stopReason}`
@@ -92,7 +109,9 @@ export async function child(options: Options): Promise<Result> {
       if (event.type === "agent_settled" && event.aborted)
         failure = "Child aborted";
     } catch {
+      // An unreadable line may hide usage readings, even after positive ones.
       failure ??= "Invalid pi JSON stream";
+      usageIncomplete = true;
     }
   }
 
@@ -155,7 +174,14 @@ export async function child(options: Options): Promise<Result> {
         );
       if (assistantError) return resolve(failed(assistantError));
       if (!result) return resolve(failed(`No finish result. ${stderr}`));
-      resolve({ ...result, ...usage });
+      // A finish without a complete assistant reading did not measure zero.
+      resolve({
+        ...result,
+        ...usage,
+        ...(usageIncomplete || !measured
+          ? { usageIncomplete: true as const }
+          : {}),
+      });
     });
     proc.stdin.end(prompt);
   });

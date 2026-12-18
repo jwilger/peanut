@@ -24,7 +24,7 @@ const model = (
   provider: string,
   id: string,
   contextWindow: number,
-  price: number,
+  price: number | undefined,
   reasoning = true,
 ) => ({
   provider,
@@ -36,7 +36,9 @@ const model = (
   baseUrl: "https://unused.invalid",
   input: ["text"],
   maxTokens: 256,
-  cost: { input: price, output: price, cacheRead: 0, cacheWrite: 0 },
+  ...(price === undefined
+    ? {}
+    : { cost: { input: price, output: price, cacheRead: 0, cacheWrite: 0 } }),
 });
 const local = "workstation/compact";
 const session = "plan-provider/session";
@@ -251,6 +253,7 @@ test("/peanut setup previews a personal model policy and writes it only with app
   const tiers = ["light", "standard", "strong"] as const;
   const loneModel = model("metered", "solo", 8_192, 0.2);
   const solo = await fixture(undefined, [loneModel]).run(["", "", 1, true]);
+  assert.match(solo.preview, /multiple tiers.*only eligible/i);
   const soloCapability = solo.config?.capability;
   checkOutcome(
     "8192-context reasoning model: expected confirmation and the sole model saved in every tier",
@@ -289,7 +292,85 @@ test("/peanut setup previews a personal model policy and writes it only with app
       Object.values(previewCounts).every((count) => count >= 1 && count <= 3),
     { seen: compact.seen, previewCounts, notice: compact.notice },
   );
-  assert.deepEqual(failures, []);
+
+  const economical = "plan/short";
+  const roomy = "bundle/wide";
+  const uncovered = "plan/sibling";
+  const subscriptions = [economical, roomy];
+  const subscriptionCatalog = [
+    model("plan", "short", 32_000, 0.42),
+    model("bundle", "wide", 64_000, 1.73),
+    model("plan", "sibling", 96_000, undefined),
+    model("metered", "cheapest", 16_000, 0.11),
+  ];
+  const setupWithSubscriptions = (priority: 0 | 1) =>
+    fixture(undefined, subscriptionCatalog).run([
+      roomy,
+      subscriptions.join(", "),
+      priority,
+      true,
+    ]);
+  const quality = await setupWithSubscriptions(0);
+  const economy = await setupWithSubscriptions(1);
+  for (const [label, outcome, expectedStandard] of [
+    ["quality", quality, [roomy, economical]],
+    ["economy", economy, [economical, roomy]],
+  ] as const) {
+    checkOutcome(
+      `${label}: expected the existing four prompts and no write before confirmation`,
+      isDeepStrictEqual(outcome.seen, prompts) && outcome.unchangedAtConfirm,
+      { seen: outcome.seen, unchangedAtConfirm: outcome.unchangedAtConfirm },
+    );
+    checkOutcome(
+      `${label}: expected subscriptions in personal JSON`,
+      isDeepStrictEqual(outcome.config?.subscriptions, subscriptions),
+      outcome.config?.subscriptions ?? null,
+    );
+    const standard = outcome.config?.capability?.standard;
+    checkOutcome(
+      `${label}: expected exact covered models first in priority order (${expectedStandard.join(", ")})`,
+      isDeepStrictEqual(standard?.slice(0, 2), [...expectedStandard]),
+      standard ?? null,
+    );
+  }
+
+  const previewLines = quality.preview.split("\n");
+  for (const [id, context, price] of [
+    [economical, /\b(?:32[,.]?000|32\s*k)\b/i, /\b0\.42\b/],
+    [roomy, /\b(?:64[,.]?000|64\s*k)\b/i, /\b1\.73\b/],
+    [
+      uncovered,
+      /\b(?:96[,.]?000|96\s*k)\b/i,
+      /\b(?:price|pricing|cost)\b.*\b(?:unknown|unavailable|not (?:listed|known))\b|\bunknown\s+(?:price|pricing|cost)\b/i,
+    ],
+  ] as const) {
+    const candidateLines = previewLines.filter((line) => line.includes(id));
+    checkOutcome(
+      `preview: expected ${id} to have its own context and listed or explicitly unknown price`,
+      candidateLines.some((line) => context.test(line) && price.test(line)),
+      candidateLines,
+    );
+  }
+  checkOutcome(
+    `preview: expected a reason why ${roomy} leads both light and standard`,
+    quality.config?.capability?.light?.[0] === roomy &&
+      quality.config?.capability?.standard?.[0] === roomy &&
+      (previewLines.some(
+        (line) =>
+          /\b(?:both|multiple|repeat\w*|overlap\w*|same model)\b/i.test(line) &&
+          /\b(?:local|cover\w*|subscription|context|priority)\b/i.test(line) &&
+          (line.includes(roomy) || /\blight\b.*\bstandard\b/i.test(line)),
+      ) ||
+        (previewLines.some(
+          (line) => line.includes(roomy) && /\blight\b.*\blocal\b/i.test(line),
+        ) &&
+          previewLines.some(
+            (line) =>
+              line.includes(roomy) &&
+              /\bstandard\b.*\b(?:cover\w*|subscription)\b/i.test(line),
+          ))),
+    { capability: quality.config?.capability, preview: quality.preview },
+  );
 
   await t.test(
     "refuses existing and dangling config symlinks before preview",
@@ -327,4 +408,5 @@ test("/peanut setup previews a personal model policy and writes it only with app
       );
     },
   );
+  assert.deepEqual(failures, []);
 });

@@ -42,9 +42,30 @@ async function personalSetup(
   );
   if (local === undefined) return ctx.ui.notify(cancel, "info");
   const subscription = await ctx.ui.input(
-    "Subscription: which model provider do you subscribe to? (blank for none)",
+    "Subscription: which models do you subscribe to, as provider/id, comma separated? Exact provider/id entries count as coverage; a bare provider is a preference only, not coverage. (blank keeps current, clear removes)",
   );
   if (subscription === undefined) return ctx.ui.notify(cancel, "info");
+  const raw = subscription.trim();
+  const entries = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  // Exact provider/id entries are coverage; a bare provider is a preference only.
+  const covered = entries.filter((e) => e.includes("/"));
+  const providers = entries.filter((e) => !e.includes("/"));
+  let base = baseline;
+  let subscriptions: string[] | undefined = covered.length
+    ? covered
+    : undefined;
+  if (raw.toLowerCase() === "clear") {
+    const { subscriptions: _removed, ...rest } = baseline.object;
+    base = { text: baseline.text, object: rest };
+  } else if (!covered.length && !providers.length) {
+    // Blank rerun: keep the previous exact coverage rather than lose it.
+    subscriptions = Array.isArray(baseline.object.subscriptions)
+      ? (baseline.object.subscriptions as string[])
+      : undefined;
+  }
   const priority = await ctx.ui.select("Prefer quality or economy?", [
     QUALITY,
     ECONOMY,
@@ -52,7 +73,8 @@ async function personalSetup(
   if (priority === undefined) return ctx.ui.notify(cancel, "info");
   const answers: Answers = {
     local: local.trim() || undefined,
-    subscription: subscription.trim() || undefined,
+    subscriptions,
+    providers: providers.length ? providers : undefined,
     priority: priority === ECONOMY ? "economy" : "quality",
   };
   const current = ctx.model
@@ -69,8 +91,9 @@ async function personalSetup(
       "No usable reasoning models with enough context; nothing written.",
       "error",
     );
-  const change = prepareChange(path, baseline, {
+  const change = prepareChange(path, base, {
     capability: policy.capability,
+    ...(subscriptions ? { subscriptions } : {}),
   });
   if (change instanceof ConfigurationError)
     return ctx.ui.notify(change.message, "error");
