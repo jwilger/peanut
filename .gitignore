@@ -1,0 +1,6 @@
+node_modules
+/result
+/result-*
+.pi/goals/
+.pi/.goals-pool-snapshot.json
+.trial/

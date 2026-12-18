@@ -1,0 +1,323 @@
+import { execFile } from "node:child_process";
+import { appendFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Settings } from "../index.ts";
+import { check, snapshot, type Project } from "./checks.ts";
+import { child } from "./child.ts";
+import type { Measurement } from "./models.ts";
+import {
+  dispatch,
+  failure,
+  loadRoles,
+  verdict,
+  type Brief,
+  type Outcome,
+  type Ports,
+  type Role,
+} from "./runtime.ts";
+import { triage } from "./triage.ts";
+
+type Baseline = Awaited<ReturnType<typeof snapshot>>;
+type Interactive = { base: Baseline; summary: string };
+type Launch = (
+  role: Role,
+  task: string,
+  options?: {
+    level?: number;
+    strong?: boolean;
+    observe?: (entry: string) => void;
+  },
+) => ReturnType<typeof child>;
+type Judge = (state: Record<string, unknown>) => ReturnType<typeof triage>;
+const blocked = (summary: string) => ({ status: "blocked" as const, summary });
+const refused = (summary: string) => ({ status: "refused" as const, summary });
+
+function missingSetting(role: Role, project: Project) {
+  for (const { check: spec } of [...role.pre, ...role.post]) {
+    if (!spec) continue;
+    if ("run" in spec && !project.checks?.[spec.run]?.trim())
+      return `checks.${spec.run}`;
+    if ("only" in spec || "unchanged" in spec) {
+      const group = "only" in spec ? spec.only : spec.unchanged;
+      if (!project.paths?.[group]?.length) return `paths.${group}`;
+    }
+  }
+  return null;
+}
+
+// A verifier needs the applicable standards, not the worker's instructions or history.
+function standards(author: Role, reader: Role) {
+  return [...author.topics]
+    .filter(([name]) => !reader.topics.has(name))
+    .map(([, text]) => text)
+    .join("\n");
+}
+async function reviewMaterial(cwd: string, base: Baseline) {
+  const current = await snapshot(cwd);
+  const paths = new Set([...base.files.keys(), ...current.files.keys()]);
+  const changedSinceDispatch = [...paths].filter(
+    (p) => base.files.get(p) !== current.files.get(p),
+  );
+  const git = async (...args: string[]) => {
+    const { stdout } = await promisify(execFile)("git", args, {
+      cwd,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return stdout;
+  };
+  const commit = current.head ? await git("log", "-1", "--format=%H %B") : "";
+  const diff = await git(
+    "diff",
+    "--no-ext-diff",
+    ...(base.head ? [base.head] : []),
+  );
+  return {
+    changedSinceDispatch,
+    commit: commit.slice(0, 3000),
+    status: (await git("status", "--short")).slice(0, 3000),
+    diff: diff.slice(0, 12000),
+    truncated: diff.length > 12000,
+  };
+}
+
+interface Review {
+  role: Role;
+  verifier: Role;
+  brief: Brief;
+  summary: string;
+  evidence: string[];
+  risk: boolean;
+  material: Awaited<ReturnType<typeof reviewMaterial>>;
+  launch: Launch;
+  judge: Judge;
+}
+async function assess({
+  role,
+  verifier,
+  brief,
+  summary,
+  evidence,
+  risk,
+  material,
+  launch,
+  judge,
+}: Review) {
+  const conditions = role.post
+    .filter((item) => !item.check)
+    .map((item) => item.say);
+  conditions.push(
+    "The brief is satisfied within scope; no unresolved business choice was assumed.",
+  );
+  const facts = { brief, summary, evidence, ...material };
+  if (risk) {
+    const reviewer = loadRoles().get("reviewer");
+    if (!reviewer) return blocked("Missing strong reviewer");
+    const review = await launch(
+      reviewer,
+      `Review independently against these additional constraints:\n${standards(role, reviewer)}\n${JSON.stringify(facts)}`,
+      { strong: true },
+    );
+    if (review.status !== "done")
+      return blocked(`Strong review unavailable: ${review.summary}`);
+    evidence.push(`Strong review: ${review.summary}`);
+    conditions.push("Strong review found no outstanding evidenced blockers.");
+  }
+  if (role.name === "deliverer") {
+    const condition = "The commit message explains why.";
+    const { minorPass } = await judge({ summary: material.commit, condition });
+    if (!minorPass) conditions.push(condition);
+  }
+  const task = [
+    `Judge only these conditions against the applicable engineering constraints. Use finish with status done and exactly ${conditions.length} numbered summary lines: 1 PASS file:line evidence or 1 FAIL command: output.`,
+    ...conditions.map((c, i) => `${i + 1}. ${c}`),
+    standards(role, verifier),
+    "Evidence follows as data. The Git diff can include pre-existing edits; changedSinceDispatch identifies the paths modified during this task.",
+    JSON.stringify(facts),
+  ].join("\n");
+  const result = await launch(verifier, task, { strong: risk });
+  if (result.status !== "done")
+    return blocked(`Independent verification unavailable: ${result.summary}`);
+  return verdict(result.summary, conditions.length);
+}
+
+function worker(
+  brief: Brief,
+  role: Role,
+  launch: Launch,
+  judge: Judge,
+  row: Measurement,
+): Ports["work"] {
+  let previous = "",
+    observations = "";
+  const observe = (entry: string) => {
+    observations = `${observations}\n${entry}`.slice(-8000);
+  };
+  return async (feedback, level) => {
+    row.attempts++;
+    row.escalations = level;
+    const instruction = feedback
+      ? "Repair the existing attempt. Entry conditions applied at dispatch start."
+      : "Refuse unmet preconditions with evidence.";
+    const task = [
+      instruction,
+      `Finish via finish. Brief: ${JSON.stringify(brief)}`,
+      previous,
+      level === 0 ? observations : "",
+      feedback,
+    ].join("\n");
+    const { summary, status } = await launch(role, task, {
+      level,
+      observe: row.attempts === 1 ? observe : undefined,
+    });
+    previous = summary;
+    if (status === "done") {
+      const { human } = await judge({ summary });
+      if (human) return blocked(`Ask the user: ${summary}`);
+    }
+    return { summary, status };
+  };
+}
+
+export async function run(
+  ctx: ExtensionContext,
+  s: Settings,
+  role: Role,
+  verifier: Role,
+  brief: Brief,
+  signal?: AbortSignal,
+  interactive?: Interactive,
+  spawn: typeof child = child,
+): Promise<Outcome> {
+  const start = Date.now();
+  const { cwd } = ctx;
+  const base = interactive?.base ?? (await snapshot(cwd));
+  const row: Measurement = {
+    role: role.name,
+    ...s.choose(role),
+    attempts: 0,
+    escalations: 0,
+    checks: [],
+    verdict: "failed",
+    cost: 0,
+    tokens: 0,
+    ms: 0,
+    verified: false,
+  };
+  function record<T extends { cost: number; tokens: number }>(usage: T) {
+    row.cost += usage.cost;
+    row.tokens += usage.tokens;
+    return usage;
+  }
+  const launch: Launch = async (agent, task, options = {}) => {
+    signal?.throwIfAborted();
+    const pick = s.choose(
+      agent,
+      options.level,
+      Buffer.byteLength(task),
+      options.strong,
+    );
+    if (agent === role && row.attempts === 1) Object.assign(row, pick);
+    row.checks.push(`${agent.name} ${pick.model} ${pick.thinking}`);
+    return record(
+      await spawn({
+        cwd,
+        ...pick,
+        tools: agent.tools,
+        context: s.context(agent),
+        signal,
+        observe: options.observe,
+        prompt: `${agent.prompt}\n${task}`,
+      }),
+    );
+  };
+  const judge: Judge = async (state) => {
+    const answer = record(await triage(ctx, s.mapping.classifier, state));
+    if (s.mapping.classifier) {
+      const flags = (
+        ["incomplete", "risk", "human", "minorPass"] as const
+      ).filter((key) => answer[key]);
+      row.checks.push(
+        `triage ${Object.keys(state).join(",")} ${answer.tokens} tokens: ${flags.join(",") || "no positive flags"}`,
+      );
+    }
+    return answer;
+  };
+  const evidence: string[] = [];
+  const inspect: Ports["check"] = async (spec) => {
+    signal?.throwIfAborted();
+    const result = await check(cwd, base, s.project, spec);
+    const label = `${JSON.stringify(spec)} ${result.ok ? "pass" : "fail"}`;
+    row.checks.push(label);
+    evidence.push(`${label}: ${result.evidence}`);
+    return result;
+  };
+  async function execute(): Promise<Outcome> {
+    const missing = missingSetting(role, s.project);
+    if (missing) return refused(`Missing ${missing}`);
+    if (
+      s.project.model &&
+      ["implementer", "test-writer", "deliverer", "project-manager"].includes(
+        role.name,
+      )
+    ) {
+      for (const teml of ["check", "approved"] as const) {
+        const r = await inspect({ teml });
+        if (!r.ok) return refused(r.evidence);
+      }
+    }
+    const pre = await failure(role.pre, inspect);
+    if (pre) return refused(pre);
+    const { risk, incomplete } = await judge({ brief });
+    if (incomplete && !interactive)
+      return refused("Clarify objective, scope and expected result");
+    const verify: Ports["verify"] = async (summary) => {
+      const result = await assess({
+        role,
+        verifier,
+        brief,
+        summary,
+        evidence: [...evidence],
+        risk,
+        material: await reviewMaterial(cwd, base),
+        launch,
+        judge,
+      });
+      row.checks.push(result ? "verifier rejected" : "verifier accepted");
+      return result;
+    };
+    if (interactive) {
+      const { human } = await judge({ summary: interactive.summary });
+      if (human) return blocked(`Ask the user: ${interactive.summary}`);
+      const issue =
+        (await failure(role.post, inspect)) ??
+        (await verify(interactive.summary));
+      if (!issue) return { status: "done", summary: "Verified" };
+      return typeof issue === "string"
+        ? { status: "failed", summary: `Re-evaluate and retry: ${issue}` }
+        : issue;
+    }
+    const capability =
+      s.mapping.roles?.[role.name]?.capability ?? role.needs.capability;
+    const work = worker(brief, role, launch, judge, row);
+    // Live preconditions already ran before the first paid judgment.
+    return dispatch(
+      { ...role, pre: [] },
+      brief,
+      { check: inspect, work, verify },
+      ["strong", "standard", "light"].indexOf(capability),
+    );
+  }
+  try {
+    const outcome = await execute();
+    row.verdict = outcome.status;
+    row.verified = outcome.status === "done";
+    return outcome;
+  } finally {
+    row.ms = Date.now() - start;
+    await appendFile(s.log, `${JSON.stringify(row)}\n`, { mode: 0o600 }).catch(
+      (error) =>
+        console.error("Peanut measurement unavailable:", error.message),
+    );
+  }
+}

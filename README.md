@@ -1,0 +1,139 @@
+# Peanut
+
+A pi extension for software development with role contracts instead of a fixed
+workflow. A role specifies what must already be true, what it must leave true,
+which tools it can use and the engineering constraints that matter to it.
+
+## Development
+
+With Nix flakes enabled, run `nix develop` from the checkout root. The shell
+provides Node, npm, pi and the locked dependencies; skip `npm ci` in this shell.
+Run `nix flake check` for the same checks as CI or `nix build .#package` for
+`result/pi-peanut-<version>.tgz`. See [development and releases](docs/releases.md)
+for individual targets, prerequisites and recovery.
+
+## Try it
+
+After publication, install with `pi install npm:pi-peanut`. To try a local checkout
+without Nix, follow the steps below.
+
+Requires Git, Node 22.24 or newer and `pi` on PATH (tested on Linux with pi
+1.10.0). In the Peanut checkout run `npm ci`. Then, from a trusted Git project:
+
+```sh
+pi -e /absolute/path/to/peanut
+```
+
+For persistent use, `pi install /absolute/path/to/peanut` loads that checkout.
+Peanut needs no server, separate TEML installation or other plugin. The default
+model must be available to a fresh child pi without other extensions.
+
+- `/peanut models` lists the eight roles, selected models, requested thinking
+  levels, contract plus knowledge bytes and the project's root AGENTS.md bytes.
+- `/role facilitator` starts a conversation about the intended behaviour and
+  event model. Human approval is required, not inferred from schema validity.
+- `/role project-manager` lets pi choose a proportionate approach to a direct
+  request or approved slice. Ask it, for example, to *deliver AddNote locally,
+  without pushing*. A role change applies to subsequent messages; give the
+  objective **after** switching. `conclude` checks its result.
+- `/role off` restores the prior tools, model and effort. Role selection is not
+  restored on reload. Re-enter it against the current working tree.
+- Even without a selected role you can ask pi to use `dispatch` with a role,
+  objective, boundary and expected result. Available workers: `test-writer`,
+  `implementer`, `reviewer`, `investigator`, `deliverer`. The `verifier` runs
+  automatically in a separate read-only process. Don't ask read-only agents
+  to run shell commands; include relevant command evidence in the brief.
+- `/peanut report` shows aggregate outcomes and costs. It never controls routing.
+
+## Project settings
+
+Create `.pi/peanut.json` at the working directory root. Example for a Node project:
+
+```json
+{
+  "checks": { "test": "node --test", "static": "npm run check" },
+  "paths": { "tests": ["**/*.test.mjs", "test/**"] },
+  "model": "docs/event-models/notes.teml.yaml",
+  "slices": ["AddNote"],
+  "context": true,
+  "roles": { "investigator": { "context": false } }
+}
+```
+
+Use commands that terminate, return nonzero on failure and check the whole relevant
+scope. Only configure checks that exist. Missing required commands or path groups
+refuse dispatch. Path checks use Node glob matching and compare the index, dirty
+and non-ignored untracked files with an in-memory baseline. They detect, not
+prevent, edits. Ignored files and changes made and undone are not covered.
+
+Omit `model` and `slices` for unmodelled work. For modelled work select the
+current slices; the built-in checks validate the model with [pinned TEML](vendor/README.md)
+and require literal `meta.Approved: true` on each selected root-file slice.
+The flag records a decision; it cannot prove who made it. Approval lookup does
+not follow split-file includes. The facilitator needs a model path and selected
+slices by conclusion. The CLI can also run directly: `node /path/to/peanut/vendor/teml.mjs check model.teml.yaml`.
+
+`context: false` disables pi context-file discovery for a child (including inherited
+files), not for the interactive session. Defaults to true. Sizes in `/peanut models`
+exclude inherited instructions, pi's own prompt and tool schemas.
+
+## Personal model mapping
+
+Optional `~/.pi/agent/peanut.json` (or pi's configured agent directory):
+
+```json
+{
+  "capability": {
+    "light": ["local/small", "vendor/fast"],
+    "standard": ["vendor/general"],
+    "strong": ["vendor/best"]
+  },
+  "effort": { "low": "low", "medium": "medium", "high": "high" },
+  "roles": { "implementer": { "capability": "light" } },
+  "classifier": "typesafe/jev-latest"
+}
+```
+
+Replace placeholders with `provider/id` entries from `pi --list-models`.
+A missing tier uses the session model. An explicit list uses the first available
+catalogue entry with room for the estimated prompt and a reserve; no matching
+entry is an error. Catalogue availability doesn't guarantee a server is online.
+Pi may clamp thinking to model support. A role override is for a measured trial,
+not a recommendation to move all implementation to a cheaper model.
+
+For Jev, configure the classifier and authenticate in pi. Brief and result text
+(and for delivery, commit context) go to that service. Peanut asks about missing
+intent, risk, open decisions and commit rationale. Risk flags require strong
+review without cheaper role overrides. A detected business decision stops for
+human input. With no classifier or on error, Peanut still runs local checks and
+independent verification, with no extra classifier-triggered review or shortcut.
+
+## What is enforced
+
+Role files in `agents/` contain YAML front matter and a short purpose. Each
+`pre` or `post` entry has `say` and optionally a `check`; see `agents/implementer.md`.
+Shared `knowledge/` topics are included only by name. Run `npm test` and
+`npm run check` after editing. More: [design](docs/plan.md), [trial](docs/trial/README.md).
+
+A failed pre-check returns the reason before starting a worker. Prose preconditions
+rely on the worker. A `done` claim must pass the live post-checks and independent
+verdicts. A failure gets one same-role retry with the prior summary, bounded tool
+observations and failure evidence, then one fresh attempt per higher tier. Each
+attempt uses a new ephemeral process, not a persistent transcript. Refusal,
+blocking, cancellation or missing `finish` stops the dispatch. No automatic reset.
+Interactive checking depends on `conclude`; it returns failures to the interactive
+agent for correction rather than taking over the conversation.
+
+Dispatch is serialized within a pi session. Use one writer per working tree.
+Children disable extension discovery, skills and MCP. This is **not a sandbox**:
+project check commands and agents with shell access run as you. Use trusted
+repositories only. External delivery requires explicit authorization by policy;
+there is no OS-level network or Git restriction.
+
+`peanut.jsonl` in the agent directory contains measurement rows, not prompts or a
+workflow ledger. Delete it to start a fresh comparison. Cost per success includes
+failed dispatches, retries, triage, review and verification attributed to the
+starting role/model. Time is elapsed dispatch time. Parent chat, setup, hardware
+and models with no catalogue price are not priced. Interactive rows cover only
+`conclude`, not the conversation. Compare similar tasks, speed and pass rates,
+not token prices alone.

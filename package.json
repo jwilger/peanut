@@ -1,0 +1,49 @@
+{
+  "name": "pi-peanut",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Contract-based agents for software development in pi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jwilger/peanut.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "agents",
+    "knowledge",
+    "vendor"
+  ],
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "check": "tsc --noEmit",
+    "check:package": "bash scripts/check-package.sh"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "typebox": "1.3.27",
+    "typescript": "^5.9.3",
+    "tsx": "^4.20.0",
+    "@types/node": "^22.0.0"
+  }
+}
