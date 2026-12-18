@@ -11,6 +11,10 @@ Moving from a raw identifier prompt to an adaptive interview fixed a real usabil
 - `test/setup.test.ts:316–356,436–515`: the tests protected the ordering and the user's choices. The 85 passing tests and a single-candidate smoke exercise didn't establish comparative fitness. The [earlier trial](../trial/README.md) and [onboarding evidence](../onboarding.md) addressed different questions.
 - `index.ts:254–315` and `src/session.ts:49–141`: interactive conclusion collects user messages, not the assistant proposal behind “yes, do that,” and retains only the last 8,000 characters. Assessment already passes the brief, evidence and missing knowledge topics, not necessarily the full role obligations or accepted proposal. This is a plausible handoff failure, not proof a verifier reviewed or caused that recommendation.
 
+## From diagnosis to an experiment
+
+The [worked example](applying-the-principles.md) separates eligibility, suitability, consent and the developer's authority. The [evaluation design](judgment-evaluation-design.md) turns the following questions into paired cases, including negative controls for the reviewer. Neither document changes the runtime.
+
 ## Proposed baseline, not run
 
 Compare the shipped sorter and guidance with alternatives before adopting changes. Preserve case inputs, version, model and effective thinking level. Use synthetic fixtures, independent assessments and human calibration. Repeat across realistic cases; record disagreements, unjustified refusals, overreach, retries, time, tokens and cost per verified outcome. Don't judge the prose alone: inspect actual proposed orders, user approvals and effects. Accept multiple defensible results, including declining to name a fallback.
