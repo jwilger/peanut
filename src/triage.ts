@@ -123,9 +123,17 @@ export async function triage(
       cost: result.usage?.cost?.total ?? 0,
       tokens: result.usage?.totalTokens ?? 0,
     };
+    // A reading that is missing, nonfinite or nonpositive is not a measured
+    // usage.
+    const tokens = result.usage?.totalTokens;
+    const cost = result.usage?.cost?.total;
     const measured =
-      typeof result.usage?.totalTokens !== "number" ||
-      typeof result.usage?.cost?.total !== "number"
+      typeof tokens !== "number" ||
+      !Number.isFinite(tokens) ||
+      tokens <= 0 ||
+      typeof cost !== "number" ||
+      !Number.isFinite(cost) ||
+      cost <= 0
         ? { ...usage, usageIncomplete: true as const }
         : usage;
     if (result.stopReason !== "stop") return { ...uncertain, ...measured };

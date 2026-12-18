@@ -83,14 +83,23 @@ export async function child(options: Options): Promise<Result> {
       }
       if (event.type === "message_end" && event.message.role === "assistant") {
         const { usage: turn, stopReason, errorMessage } = event.message;
-        usage.tokens += turn?.totalTokens ?? 0;
-        usage.cost += turn?.cost?.total ?? 0;
+        // A turn reading that is missing, nonfinite or nonpositive is not a
+        // measured usage, even when other turns report positive readings.
+        // Only valid readings join the subtotal; invalid ones are flagged.
+        const tokens = turn?.totalTokens;
+        const cost = turn?.cost?.total;
         if (
-          typeof turn?.totalTokens !== "number" ||
-          typeof turn?.cost?.total !== "number"
-        )
-          usageIncomplete = true;
-        else measured = true;
+          typeof tokens === "number" &&
+          Number.isFinite(tokens) &&
+          tokens > 0
+        ) {
+          usage.tokens += tokens;
+          measured = true;
+        } else usageIncomplete = true;
+        if (typeof cost === "number" && Number.isFinite(cost) && cost > 0) {
+          usage.cost += cost;
+          measured = true;
+        } else usageIncomplete = true;
         // Pi may retry a failed turn before settling.
         assistantError = ["error", "aborted", "length"].includes(stopReason)
           ? errorMessage || `Assistant stopped: ${stopReason}`

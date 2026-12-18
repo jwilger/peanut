@@ -194,6 +194,13 @@ test("report distinguishes measured subscription coverage from unknown usage and
       subscriptionTokens: 90,
     }),
     run({ model: "example/legacy" }),
+    run({
+      model: "example/mixed",
+      subscriptionCalls: 2,
+      subscriptionTokens: 50,
+    }),
+    run({ model: "example/mixed", subscriptionCalls: 2 }),
+    run({ model: "example/mixed" }),
   ]);
   const rowFor = (text: string, model: string) =>
     text
@@ -206,12 +213,21 @@ test("report distinguishes measured subscription coverage from unknown usage and
   const partialRow = rowFor(incomplete, "lean");
   const coveredRow = rowFor(measured, "recorded");
   const legacyRow = rowFor(measured, "legacy");
+  const mixedRow = rowFor(measured, "mixed");
   const unknown =
     /\b(?:unknown|unavailable|not (?:known|recorded|measured))\b/i;
   const unknownMetric = (row: string, metric: RegExp) =>
     row
       .split(/;|,\s+|\.\s+/)
       .some((part) => metric.test(part) && unknown.test(part));
+  const unknownRuns = (row: string, metric: RegExp, count: number) => {
+    const runs = new RegExp(`\\b${count}\\s+runs?\\b`, "i");
+    return row
+      .split(/;|,\s+|\.\s+/)
+      .some(
+        (part) => metric.test(part) && unknown.test(part) && runs.test(part),
+      );
+  };
   const checks: [string, boolean, string][] = [
     [
       "one incomplete row suppresses the otherwise supported trial",
@@ -242,6 +258,25 @@ test("report distinguishes measured subscription coverage from unknown usage and
         .split("\n")
         .some((line) => unknownMetric(line, /\b(?:quota|limits?)\b/i)),
       measured,
+    ],
+    [
+      "mixed subscription history labels 4 observed calls and 50 observed tokens as partial",
+      /\bpartial\b/i.test(mixedRow) &&
+        /\b4\s+(?:\w+\s+){0,3}calls?\b|\bcalls?\s*[:=]\s*4\b/i.test(mixedRow) &&
+        /\b50\s+(?:\w+\s+){0,3}tokens?\b|\btokens?\s*[:=]\s*50\b/i.test(
+          mixedRow,
+        ),
+      mixedRow,
+    ],
+    [
+      "mixed subscription history counts 1 run with unknown coverage",
+      unknownRuns(mixedRow, /\bcoverage\b/i, 1),
+      mixedRow,
+    ],
+    [
+      "mixed subscription history counts 2 runs without subscription token readings",
+      unknownRuns(mixedRow, /\btokens?\b/i, 2),
+      mixedRow,
     ],
     [
       "historical rows without coverage metadata show unknown subscription coverage",

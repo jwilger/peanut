@@ -204,12 +204,22 @@ export async function run(
     ms: 0,
     verified: false,
   };
+  // A nonpositive or nonfinite reading is not a measured usage, even when
+  // other readings in the run are positive.
+  const unmeasured = (usage: { cost: number; tokens: number }) =>
+    !Number.isFinite(usage.cost) ||
+    usage.cost <= 0 ||
+    !Number.isFinite(usage.tokens) ||
+    usage.tokens <= 0;
   function record<
     T extends { cost: number; tokens: number; usageIncomplete?: true },
   >(usage: T) {
     if (usage.usageIncomplete) row.usageIncomplete = true;
-    row.cost += usage.cost;
-    row.tokens += usage.tokens;
+    // Invalid readings are flagged, not summed; the subtotal keeps the
+    // observed positive values.
+    if (Number.isFinite(usage.cost) && usage.cost > 0) row.cost += usage.cost;
+    if (Number.isFinite(usage.tokens) && usage.tokens > 0)
+      row.tokens += usage.tokens;
     return usage;
   }
   // Subscription coverage is only claimed for models the owner listed; calls
@@ -224,7 +234,12 @@ export async function run(
   ) => {
     if (!model || !s.mapping.subscriptions?.includes(model)) return;
     coveredCalls++;
-    if (usage.usageIncomplete) coveredUnknown = true;
+    if (
+      usage.usageIncomplete ||
+      !Number.isFinite(usage.tokens) ||
+      usage.tokens <= 0
+    )
+      coveredUnknown = true;
     else coveredTokens += usage.tokens;
   };
   const launch: Launch = async (agent, task, options = {}) => {
@@ -247,13 +262,16 @@ export async function run(
       prompt: `${agent.prompt}\n${task}`,
     });
     cover(pick.model, result);
+    if (unmeasured(result)) row.usageIncomplete = true;
     return record(result);
   };
   const judge: Judge = async (state) => {
     const answer = await triage(ctx, s.mapping.classifier, state);
     // Only a classifier that resolved and ran counts as an actual call.
-    if (classifierModel(ctx, s.mapping.classifier))
+    if (classifierModel(ctx, s.mapping.classifier)) {
       cover(s.mapping.classifier, answer);
+      if (unmeasured(answer)) row.usageIncomplete = true;
+    }
     record(answer);
     if (s.mapping.classifier) {
       const flags = (

@@ -39,10 +39,12 @@ function context(classify: (request: Request) => unknown) {
   } as unknown as ExtensionContext;
 }
 
+const measured = { cost: 0.002, tokens: 81 };
+
 function answer(probabilities: Record<string, number>) {
   return {
     stopReason: "stop",
-    usage: { cost: { total: 0 }, totalTokens: 0 },
+    usage: { cost: { total: measured.cost }, totalTokens: measured.tokens },
     answers: Object.fromEntries(
       Object.entries(probabilities).map(([key, probability]) => [
         key,
@@ -56,10 +58,7 @@ test("batches the three brief checks and four independent risk flags and counts 
   const requests: Request[] = [];
   const ctx = context((request) => {
     requests.push(request);
-    return {
-      ...answer({ objective: 1, boundary: 0.3, result: 0.9, money: 0.7 }),
-      usage: { cost: { total: 0.002 }, totalTokens: 81 },
-    };
+    return answer({ objective: 1, boundary: 0.3, result: 0.9, money: 0.7 });
   });
   assert.deepEqual(await triage(ctx, classifier, brief), {
     ...uncertain,
@@ -106,7 +105,10 @@ test("uncertain answers neither reject a brief nor assert a risk or pass", async
     answer({ result: 0.31, security: 0.69, minorPass: 0.69, human: 0.5 }),
   );
   for (const state of [brief, summary, minor])
-    assert.deepEqual(await triage(ctx, classifier, state), uncertain);
+    assert.deepEqual(await triage(ctx, classifier, state), {
+      ...uncertain,
+      ...measured,
+    });
 });
 
 test("only asks and acts on the applicable summary question", async () => {
@@ -121,6 +123,7 @@ test("only asks and acts on the applicable summary question", async () => {
     });
     assert.deepEqual(await triage(ctx, classifier, state), {
       ...uncertain,
+      ...measured,
       [key]: true,
     });
     assert.deepEqual(
@@ -136,19 +139,25 @@ test("unavailable classifiers, failed calls and invalid answers cannot grant a p
   for (const name of [undefined, "invalid", "missing/model"]) {
     assert.partialDeepStrictEqual(await triage(ctx, name, minor), uncertain);
   }
-  for (const classify of [
-    () => {
-      throw new Error("offline");
-    },
-    () => ({ ...answer({ minorPass: 1 }), stopReason: "error" }),
-    () => answer({ minorPass: 2 }),
-    () => ({
-      stopReason: "stop",
-      answers: { minorPass: { type: "score", score: 1 } },
-    }),
-  ])
+  for (const [classify, usage] of [
+    [
+      () => {
+        throw new Error("offline");
+      },
+      {},
+    ],
+    [() => ({ ...answer({ minorPass: 1 }), stopReason: "error" }), measured],
+    [() => answer({ minorPass: 2 }), measured],
+    [
+      () => ({
+        stopReason: "stop",
+        answers: { minorPass: { type: "score", score: 1 } },
+      }),
+      {},
+    ],
+  ] as const)
     assert.partialDeepStrictEqual(
       await triage(context(classify), classifier, minor),
-      uncertain,
+      { ...uncertain, ...usage },
     );
 });

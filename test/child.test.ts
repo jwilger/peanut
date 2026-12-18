@@ -75,6 +75,39 @@ test("marks usage incomplete for a done finish-only stream", async (t) => {
   });
 });
 
+test("keeps positive child usage totals but flags a zero placeholder in either field", async (t) => {
+  const options = fixture(
+    t,
+    `
+    const zero = require('node:fs').readFileSync(0, 'utf8');
+    emit({ type: 'message_end', message: {
+      role: 'assistant', stopReason: 'toolUse',
+      usage: {
+        totalTokens: zero === 'tokens' ? 0 : 5,
+        cost: { total: zero === 'cost' ? 0 : 0.125 }
+      }
+    } });
+    assistant('toolUse');
+    finish(${JSON.stringify(done)});`,
+  );
+  const actual: { field: string; usageIncomplete?: true }[] = [];
+  for (const [field, tokens, cost] of [
+    ["tokens", 10, 0.375],
+    ["cost", 15, 0.25],
+  ] as const) {
+    const { usageIncomplete, ...result } = await child({
+      ...options,
+      prompt: field,
+    });
+    assert.deepEqual(result, { ...done, cost, tokens });
+    actual.push({ field, usageIncomplete });
+  }
+  assert.deepEqual(actual, [
+    { field: "tokens", usageIncomplete: true },
+    { field: "cost", usageIncomplete: true },
+  ]);
+});
+
 for (const status of ["blocked", "refused"]) {
   test(`preserves ${status} and keeps project context when requested`, async (t) => {
     const result = {

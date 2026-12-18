@@ -128,10 +128,23 @@ test("runtime telemetry distinguishes measured subscription usage from missing u
     "measured",
     "child missing",
     "classifier missing",
+    "worker zero",
+    "classifier zero tokens",
+    "classifier zero cost",
   ] as const) {
     const f = fixture(t);
     const childMissing = scenario === "child missing";
+    const workerZero = scenario === "worker zero";
     const classifierMissing = scenario === "classifier missing";
+    const classifierZero =
+      scenario === "classifier zero tokens" ||
+      scenario === "classifier zero cost";
+    const classifierEnabled = classifierMissing || classifierZero;
+    const placeholder = {
+      totalTokens: scenario === "classifier zero tokens" ? 0 : 7,
+      cost: { total: scenario === "classifier zero cost" ? 0 : 0.125 },
+    };
+    const classifierReading = { totalTokens: 7, cost: { total: 0.125 } };
     const model = {};
     let classifications = 0;
     Object.assign(f.ctx, {
@@ -139,13 +152,21 @@ test("runtime telemetry distinguishes measured subscription usage from missing u
         findOfType: () => model,
         classify: async () => {
           classifications++;
-          return { stopReason: "stop", answers: {} };
+          return {
+            stopReason: "stop",
+            answers: {},
+            usage: classifierMissing
+              ? undefined
+              : classifications <= 2
+                ? placeholder
+                : classifierReading,
+          };
         },
       },
     });
     Object.assign(f.settings.mapping, {
       subscriptions: [worker, verifier],
-      classifier: classifierMissing ? classifier : undefined,
+      classifier: classifierEnabled ? classifier : undefined,
     });
     f.settings.choose = (role) => ({
       model:
@@ -161,12 +182,14 @@ test("runtime telemetry distinguishes measured subscription usage from missing u
       await triage(f.ctx, f.settings.mapping.classifier, {
         summary: "settled",
       });
-    if (classifierMissing) assert.equal(classifications, 1);
-    else
-      assert.deepEqual(
-        [classifications, judgment.cost, judgment.tokens],
-        [0, 0, 0],
-      );
+    assert.deepEqual(
+      [classifications, judgment.cost, judgment.tokens],
+      [
+        classifierEnabled ? 1 : 0,
+        classifierZero ? placeholder.cost.total : 0,
+        classifierZero ? placeholder.totalTokens : 0,
+      ],
+    );
 
     const models: string[] = [];
     let childUsageIncomplete: true | undefined;
@@ -183,6 +206,7 @@ test("runtime telemetry distinguishes measured subscription usage from missing u
           ? "Evidence: implemented:1 Unverified: none"
           : "1 PASS source:1\n2 PASS source:2",
       );
+      if (workerZero && isWorker) return { ...finished, cost: 0, tokens: 0 };
       if (!childMissing) return { ...finished, tokens: isWorker ? 11 : 19 };
       if (isWorker) {
         const details = { status: finished.status, summary: finished.summary };
@@ -228,11 +252,32 @@ test("runtime telemetry distinguishes measured subscription usage from missing u
     });
     assert.equal(result.status, "done", result.summary);
     assert.deepEqual(models, [worker, repair, verifier]);
-    if (classifierMissing) assert.ok(classifications > 1);
+    if (classifierEnabled) assert.ok(classifications > 1);
     else assert.equal(classifications, 0);
     const row = f.metrics();
     assert.equal(row.verified, true);
-    assert.equal(row.tokens, childMissing ? 97 : 127);
+    const childTokens = childMissing ? 97 : workerZero ? 116 : 127;
+    const childCost = childMissing ? 0.5 : workerZero ? 1 : 1.5;
+    if (classifierZero) {
+      // The standalone judgment consumes the first placeholder. This run
+      // sees a second placeholder followed by measured classifier readings.
+      assert.ok(classifications > 2);
+      assert.equal(
+        row.tokens,
+        childTokens +
+          placeholder.totalTokens +
+          (classifications - 2) * classifierReading.totalTokens,
+      );
+      assert.equal(
+        row.cost,
+        childCost +
+          placeholder.cost.total +
+          (classifications - 2) * classifierReading.cost.total,
+      );
+    } else {
+      assert.equal(row.tokens, childTokens);
+      assert.equal(row.cost, childCost);
+    }
     actual.push({
       scenario,
       childUsageIncomplete,
@@ -268,6 +313,22 @@ test("runtime telemetry distinguishes measured subscription usage from missing u
       subscriptionCalls: 2,
       subscriptionTokens: 30,
     },
+    {
+      scenario: "worker zero",
+      childUsageIncomplete: undefined,
+      classifierUsageIncomplete: undefined,
+      usageIncomplete: true,
+      subscriptionCalls: 2,
+      subscriptionTokens: undefined,
+    },
+    ...["classifier zero tokens", "classifier zero cost"].map((scenario) => ({
+      scenario,
+      childUsageIncomplete: undefined,
+      classifierUsageIncomplete: true,
+      usageIncomplete: true,
+      subscriptionCalls: 2,
+      subscriptionTokens: 30,
+    })),
   ]);
 });
 

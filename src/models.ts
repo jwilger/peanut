@@ -113,6 +113,8 @@ export type Measurement = {
   subscriptionTokens?: number;
 };
 const MIN_RUNS = 3;
+const positiveReading = (n: number | undefined): n is number =>
+  n !== undefined && Number.isFinite(n) && n > 0;
 type Totals = {
   role: string;
   model: string;
@@ -136,12 +138,17 @@ const totals = (key: string, group: Measurement[]): Totals => {
     verified: group.filter((r) => r.verified).length,
     retries: group.reduce((a, r) => a + Math.max(r.attempts - 1, 0), 0),
     escalations: group.reduce((a, r) => a + r.escalations, 0),
-    tokens: group.reduce((a, r) => a + r.tokens, 0),
-    cost: group.reduce((a, r) => a + r.cost, 0),
+    tokens: group.reduce(
+      (a, r) => a + (positiveReading(r.tokens) ? r.tokens : 0),
+      0,
+    ),
+    cost: group.reduce((a, r) => a + (positiveReading(r.cost) ? r.cost : 0), 0),
     ms: group.reduce((a, r) => a + r.ms, 0),
-    // A legacy zero is a missing reading even when other runs have usage.
     incomplete: group.some(
-      (r) => r.usageIncomplete || r.cost <= 0 || r.tokens <= 0,
+      (r) =>
+        r.usageIncomplete ||
+        !positiveReading(r.cost) ||
+        !positiveReading(r.tokens),
     ),
   };
 };
@@ -198,22 +205,40 @@ export function report(rows: Measurement[]) {
     const usage = t.incomplete
       ? "tokens unknown; cost unknown (usage incomplete)"
       : `${t.tokens} tokens; $${t.cost.toFixed(2)}`;
-    const covered = group.filter(
-      (r) =>
-        r.subscriptionCalls !== undefined || r.subscriptionTokens !== undefined,
+    const subscription = group.map(
+      ({ subscriptionCalls, subscriptionTokens }) => ({
+        calls:
+          subscriptionCalls === 0 || positiveReading(subscriptionCalls)
+            ? subscriptionCalls
+            : undefined,
+        // Zero tokens is measured only when there were explicitly no covered calls.
+        tokens:
+          positiveReading(subscriptionTokens) ||
+          (subscriptionCalls === 0 && subscriptionTokens === 0)
+            ? subscriptionTokens
+            : undefined,
+      }),
     );
-    const observed = (
-      field: "subscriptionCalls" | "subscriptionTokens",
-      unit: string,
-    ) => {
-      const readings = covered.flatMap((r) => r[field] ?? []);
+    const observed = (unit: "calls" | "tokens") => {
+      const readings = subscription.flatMap((r) => r[unit] ?? []);
       return readings.length
         ? `${readings.reduce((sum, n) => sum + n, 0)} measured subscription ${unit}`
         : `subscription ${unit} unknown`;
     };
-    const coverage = covered.length
-      ? `; observed subscription usage: ${observed("subscriptionCalls", "calls")}, ${observed("subscriptionTokens", "tokens")}; plan limits unknown`
-      : "; subscription coverage unknown";
+    const unknownCoverage = subscription.filter(
+      (r) => r.calls === undefined,
+    ).length;
+    const unknownTokens = subscription.filter(
+      (r) => r.tokens === undefined,
+    ).length;
+    const coverage =
+      unknownCoverage < group.length || unknownTokens < group.length
+        ? `; observed subscription usage: ${observed("calls")}, ${observed("tokens")}${
+            unknownCoverage > 0 || unknownTokens > 0
+              ? `; partial subscription coverage: ${unknownCoverage} ${unknownCoverage === 1 ? "run" : "runs"} with unknown coverage, ${unknownTokens} ${unknownTokens === 1 ? "run" : "runs"} with unknown subscription token readings`
+              : ""
+          }; plan limits unknown`
+        : "; subscription coverage unknown";
     return `${key}: ${t.verified}/${t.runs} verified; retries ${t.retries}; escalations ${t.escalations}; ${usage}; ${(t.ms / 1000).toFixed(1)}s; ${rates}${coverage}${warmups ? `; ${warmups}` : ""}`;
   });
   const advice: string[] = [];

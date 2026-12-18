@@ -62,3 +62,11 @@ Astra review caught two more partial-reading cases: a missing classifier cost
 could discard a positive judgment, and truncated child JSON could leave partial
 usage looking complete. Peanut reproduced both (78 green, two red) and fixed
 them (80 green), retaining observed tokens without claiming full usage.
+
+A second audit exposed numeric placeholders masked by positive verifier usage,
+and missing subscription readings hidden by mixed histories. Sol reproduced
+both (78 passed, three failed). After four implementation attempts and two
+escalations, Astra accepted the fixes (81 green). Even a genuinely free model
+with zero recorded cost is conservatively excluded from price comparisons:
+zero cannot be distinguished from an unreported price. Mixed subscription
+subtotals now show how many runs lack coverage or token readings.
