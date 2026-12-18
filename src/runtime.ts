@@ -53,6 +53,7 @@ const definition = T.Object(
 );
 export type Role = Static<typeof definition> & {
   prompt: string;
+  purpose: string;
   topics: ReadonlyMap<string, string>;
 };
 export function parseRole(
@@ -67,15 +68,20 @@ export function parseRole(
     !Value.Check(definition, role) ||
     (role.name === "verifier") !== (role.verify === "none")
   )
-    throw Error("Invalid contract: " + parts[1].split("\n")[0]);
+    throw new Error(`Invalid contract: ${parts[1].split("\n")[0]}`);
   const tools = ["read", "grep", "find", "ls"];
   if (!["verifier", "reviewer", "investigator"].includes(role.name))
     tools.push("edit", "write", "bash");
   if (role.mode === "interactive") tools.push("dispatch");
   if (role.tools.some((t) => !tools.includes(t)))
-    throw Error("Disallowed tools: " + role.name);
+    throw new Error(`Disallowed tools: ${role.name}`);
   const topics = new Map(role.knowledge.map((name) => [name, topic(name)]));
-  return { ...role, topics, prompt: [source, ...topics.values()].join("\n") };
+  return {
+    ...role,
+    purpose: parts[2].trim(),
+    topics,
+    prompt: [source, ...topics.values()].join("\n"),
+  };
 }
 export function loadRoles() {
   const dir = new URL("../agents/", import.meta.url);
@@ -84,13 +90,19 @@ export function loadRoles() {
     const role = parseRole(readFileSync(new URL(file, dir), "utf8"), (name) =>
       readFileSync(new URL(`../knowledge/${name}.md`, import.meta.url), "utf8"),
     );
-    if (file !== role.name + ".md")
-      throw Error("Role filename mismatch: " + file);
+    if (file !== `${role.name}.md`)
+      throw new Error(`Role filename mismatch: ${file}`);
     roles.set(role.name, role);
   }
   return roles;
 }
-export type Brief = { objective: string; boundary: string; result: string };
+export type Agreement = { purpose: string; decision: string; limits: string };
+export type Brief = {
+  objective: string;
+  boundary: string;
+  result: string;
+  agreement?: Agreement;
+};
 export type Outcome = {
   status: "done" | "blocked" | "refused" | "failed";
   summary: string;

@@ -135,13 +135,48 @@ function response(result: Outcome) {
 export default function peanut(pi: ExtensionAPI) {
   return register(pi, getAgentDir());
 }
-export function register(pi: ExtensionAPI, agentDir: string) {
+const agreementFields = {
+  purpose: Type.Optional(
+    Type.String({ description: "Original human outcome, not your task" }),
+  ),
+  decision: Type.Optional(
+    Type.String({
+      description:
+        "Substance of accepted proposal or direct request, not bare assent",
+    }),
+  ),
+  limits: Type.Optional(
+    Type.String({
+      description: "Scope, evidence, exclusions and unresolved choices",
+    }),
+  ),
+};
+function agreement({
+  purpose,
+  decision,
+  limits,
+}: Partial<import("./src/runtime.ts").Agreement>) {
+  if (purpose?.trim() && decision?.trim() && limits?.trim())
+    return { purpose, decision, limits };
+}
+function clarify() {
+  return response({
+    status: "refused",
+    summary:
+      "Supply purpose, decision and limits. Ask the user if the agreement is unclear.",
+  });
+}
+export function register(
+  pi: ExtensionAPI,
+  agentDir: string,
+  executeRole = run,
+) {
   const roles = loadRoles();
   let active:
     | {
         role: Role;
         base: Awaited<ReturnType<typeof snapshot>>;
-        prompts: string[];
+        // Session history stays in pi; only a scoped agreement leaves the session.
       }
     | undefined;
   let original:
@@ -273,7 +308,7 @@ export function register(pi: ExtensionAPI, agentDir: string) {
           "info",
         );
       original ??= before;
-      active = { role, base, prompts: [] };
+      active = { role, base };
       pi.setThinkingLevel(pick.thinking);
       applyTools(role);
       ctx.ui.setStatus("peanut", role.name);
@@ -281,14 +316,13 @@ export function register(pi: ExtensionAPI, agentDir: string) {
   });
   pi.on("before_agent_start", (event) => {
     if (!active) return;
-    if (event.messageType === "user") active.prompts.push(event.prompt);
     return {
       systemPrompt:
         event.systemPrompt +
         "\n" +
         active.role.prompt +
         `\nCore and dispatch tools allowed: ${active.role.tools.join(", ")}. Session extras do not authorize bypassing these limits. ` +
-        "Refuse unmet preconditions with reasons. Call conclude before claiming completion; re-evaluate failed checks.",
+        "For dispatch and conclude, supply purpose, decision and limits from the human agreement, including what an assent referred to. Keep private asides out. Ask if uncertain. Refuse unmet preconditions with reasons. Call conclude before claiming completion; re-evaluate failed checks.",
     };
   });
   const names = [...roles.values()]
@@ -304,8 +338,18 @@ export function register(pi: ExtensionAPI, agentDir: string) {
       objective: Type.String(),
       boundary: Type.String(),
       result: Type.String(),
+      ...agreementFields,
     }),
-    async execute(_, { role: name, ...brief }, signal, _update, ctx) {
+    async execute(
+      _,
+      { role: name, objective, boundary, result, ...fields },
+      signal,
+      _update,
+      ctx,
+    ) {
+      const scope = agreement(fields);
+      if (!scope && (active || Object.keys(fields).length)) return clarify();
+      const brief = { objective, boundary, result, agreement: scope };
       const role = roles.get(name);
       if (!role || !names.includes(name))
         throw new Error(`Expected ${names.join(", ")}`);
@@ -313,7 +357,14 @@ export function register(pi: ExtensionAPI, agentDir: string) {
       if (config instanceof ConfigurationError)
         return response({ status: "refused", summary: config.message });
       return response(
-        await run(ctx, config, role, roles.get("verifier")!, brief, signal),
+        await executeRole(
+          ctx,
+          config,
+          role,
+          roles.get("verifier")!,
+          brief,
+          signal,
+        ),
       );
     },
   });
@@ -324,12 +375,15 @@ export function register(pi: ExtensionAPI, agentDir: string) {
     executionMode: "sequential",
     description:
       "Check interactive role completion. Include evidence and gaps.",
-    parameters: Type.Object({ summary: Type.String() }),
-    async execute(_, { summary }, signal, _update, ctx) {
+    parameters: Type.Object({ summary: Type.String(), ...agreementFields }),
+    async execute(_, { summary, ...fields }, signal, _update, ctx) {
       if (!active) throw new Error("No interactive role");
-      const { role, base, prompts } = active;
+      const { role, base } = active;
+      const scope = agreement(fields);
+      if (!scope) return clarify();
       const brief = {
-        objective: prompts.join("\n").slice(-8000),
+        agreement: scope,
+        objective: scope.purpose,
         boundary: ctx.cwd,
         result: role.description,
       };
@@ -337,10 +391,18 @@ export function register(pi: ExtensionAPI, agentDir: string) {
       if (config instanceof ConfigurationError)
         return response({ status: "refused", summary: config.message });
       return response(
-        await run(ctx, config, role, roles.get("verifier")!, brief, signal, {
-          base,
-          summary,
-        }),
+        await executeRole(
+          ctx,
+          config,
+          role,
+          roles.get("verifier")!,
+          brief,
+          signal,
+          {
+            base,
+            summary,
+          },
+        ),
       );
     },
   });

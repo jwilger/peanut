@@ -107,9 +107,15 @@ async function assess({
     .filter((item) => !item.check)
     .map((item) => item.say);
   conditions.push(
-    "The brief is satisfied within scope; no unresolved business choice was assumed.",
+    "The result serves the agreed purpose, not just the checks. Accept sound alternatives. Reject missing scope, unsupported consent or assumed business choices.",
   );
-  const facts = { brief, summary, evidence, ...material };
+  const obligations = {
+    description: role.description,
+    purpose: role.purpose,
+    pre: role.pre,
+    post: role.post,
+  };
+  const facts = { brief, obligations, evidence, ...material, summary };
   if (risk) {
     const reviewer = loadRoles().get("reviewer");
     if (!reviewer) return blocked("Missing strong reviewer");

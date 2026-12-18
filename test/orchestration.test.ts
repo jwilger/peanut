@@ -127,6 +127,8 @@ test("repair preserves bounded observations; verifier gets applicable rules once
       o.prompt,
       /worker-only observation|# Commits and delivery/,
     );
+    assert.match(o.prompt, /simplest design that meets the contract/);
+    assert.match(o.prompt, /A failing test demonstrates the agreed behaviour gap/);
     assert.match(o.prompt, /Keep domain decisions pure/);
     assert.match(o.prompt, /black-box|public boundary/);
     assert.equal(o.prompt.split("# Evidence").length, 2);
