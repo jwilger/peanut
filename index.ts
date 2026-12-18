@@ -146,11 +146,36 @@ export function register(pi: ExtensionAPI, agentDir: string) {
     | undefined;
   let original:
     | {
-        tools: string[];
         model: ExtensionContext["model"];
         thinking: ExtensionContext["thinkingLevel"];
       }
     | undefined;
+  // Undo only Peanut's last delta, not changes by other session tools.
+  const managed = new Set([
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "edit",
+    "write",
+    "bash",
+    "dispatch",
+  ]);
+  let hidden: string[] = [];
+  let addedConclude = false;
+  function applyTools(role?: Role) {
+    const tools = new Set([...pi.getActiveTools(), ...hidden]);
+    if (addedConclude) tools.delete("conclude");
+    hidden = role
+      ? [...tools].filter(
+          (name) => managed.has(name) && !role.tools.includes(name),
+        )
+      : [];
+    for (const name of hidden) tools.delete(name);
+    addedConclude = !!role && !tools.has("conclude");
+    if (role) tools.add("conclude");
+    pi.setActiveTools([...tools]);
+  }
   pi.registerCommand("peanut", {
     description:
       "setup (personal policy) | init (project setup) | models | report",
@@ -220,7 +245,7 @@ export function register(pi: ExtensionAPI, agentDir: string) {
         if (original) {
           if (original.model) await pi.setModel(original.model);
           pi.setThinkingLevel(original.thinking ?? "off");
-          pi.setActiveTools(original.tools);
+          applyTools();
         }
         original = undefined;
         active = undefined;
@@ -237,7 +262,6 @@ export function register(pi: ExtensionAPI, agentDir: string) {
         (m) => `${m.provider}/${m.id}` === pick.model,
       );
       const before = {
-        tools: pi.getActiveTools(),
         model: ctx.model,
         thinking: ctx.thinkingLevel,
       };
@@ -251,7 +275,7 @@ export function register(pi: ExtensionAPI, agentDir: string) {
       original ??= before;
       active = { role, base, prompts: [] };
       pi.setThinkingLevel(pick.thinking);
-      pi.setActiveTools([...role.tools, "conclude"]);
+      applyTools(role);
       ctx.ui.setStatus("peanut", role.name);
     },
   });
@@ -263,7 +287,8 @@ export function register(pi: ExtensionAPI, agentDir: string) {
         event.systemPrompt +
         "\n" +
         active.role.prompt +
-        "\nRefuse unmet preconditions with reasons. Call conclude before claiming completion; re-evaluate failed checks.",
+        `\nCore and dispatch tools allowed: ${active.role.tools.join(", ")}. Session extras do not authorize bypassing these limits. ` +
+        "Refuse unmet preconditions with reasons. Call conclude before claiming completion; re-evaluate failed checks.",
     };
   });
   const names = [...roles.values()]
