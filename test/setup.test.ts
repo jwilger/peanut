@@ -475,7 +475,17 @@ test("setup agent adapts the interview, but only selections and approval authori
               name: turns.shift(),
               arguments: {
                 message: "What matters for this machine?",
-                subscriptions: ["metered/budget"],
+                ...(requests.length === 5
+                  ? {
+                      light: [local],
+                      standard: [session],
+                      strong: [session],
+                      low: "low",
+                      medium: "medium",
+                      high: "high",
+                      assignments: [],
+                    }
+                  : { subscriptions: ["metered/budget"] }),
               },
             },
           ],

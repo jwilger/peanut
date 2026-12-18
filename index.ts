@@ -53,6 +53,8 @@ async function personalSetup(
     { ...baseline, object },
     {
       capability: policy.capability,
+      ...("effort" in policy ? { effort: policy.effort } : {}),
+      ...("roles" in policy ? { roles: policy.roles } : {}),
       setup,
       ...(subscriptions.length ? { subscriptions } : {}),
     },
@@ -66,6 +68,7 @@ async function personalSetup(
     ))
   )
     return ctx.ui.notify(cancel, "info");
+  if (ctx.signal?.aborted) return ctx.ui.notify(cancel, "info");
   const error = saveChange(change);
   ctx.ui.notify(
     error ? error.message : `Wrote personal model policy to ${path}.`,

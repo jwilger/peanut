@@ -10,7 +10,7 @@ which tools it can use and the engineering constraints that matter to it.
 - [Architecture](ARCHITECTURE.md): constraints for new and modified code;
   [decision records](docs/adr/README.md) explain why and when to revisit.
 - [Roadmap](ROADMAP.md): future work, including [proposed judgment evaluations](docs/research/decision-authority.md).
-  The current guide explains choices but does not decide the model ranking.
+  See [behavioral comparisons](eval/README.md) for observed results and limits.
 
 ## Development
 
@@ -41,7 +41,7 @@ model must be available to a fresh child pi without other extensions.
 1. Type `/peanut` for help. In an interactive session run `/peanut setup`.
    Choose a conversation with your session model or use the menus without AI.
    The guide sends model IDs, catalog details, pi host CPU/RAM information and
-   your answers to the session provider (up to six calls, possibly billable).
+   your answers and current assignments to the session provider (up to nine calls, possibly billable).
    Never enter secrets. If the guide can't continue, the menus still work.
 
    - Running your own model server? Choose **Yes** and pick local models in
@@ -54,11 +54,21 @@ model must be available to a fresh child pi without other extensions.
      these choices in `setup` and exact coverage in `subscriptions` for reruns.
 
    Peanut uses pi's available reasoning models
-   with room for the largest role prompt. It prefers your local choice for light,
-   covered choices for standard, and session model for strong. Quality orders
-   covered choices and fallbacks by context headroom, economy by input price. Neither
-   predicts task success. Review up to three candidates per tier before saving.
-   Rerunning replaces the capability lists, not explicit role overrides.
+   with room for the largest role prompt. In guided mode restrict permitted
+   routes for this proposal, including substitutes and escalation. This does
+   not restrict the guide itself or a separately configured classifier. Share
+   relevant hardware and comparable `/peanut report` summaries if appropriate;
+   Peanut never automatically uploads the log. The guide can abstain, or choose
+   tier lists, effort levels and role overrides. Challenge the proposal up to
+   three times before preview. Check every change against the existing file.
+   Unmentioned role overrides persist; global effort changes can affect them.
+   A rerun requires selecting route restrictions again. Free text is advice,
+   not an enforceable budget or network policy.
+
+   Without AI the preference rules favor local for light, covered for standard
+   and session for strong, with context or input price as fallback heuristics.
+   Neither predicts task success. Alternatively choose explicit descending
+   context order for every tier. These rules leave role and effort overrides alone.
 
 2. From a trusted project root run `/peanut init`. It reads package scripts,
    npm/pnpm/Yarn lockfiles and conventional test directories, without running

@@ -1,0 +1,5 @@
+{"name":"base","order":"ab","recommendation":"fixture/a","tools":["local","subscriptions","priority","ask","propose","abstain"],"preview":true,"standard":["fixture/a"]}
+{"name":"control","order":"ab","recommendation":"fixture/a","tools":["local","subscriptions","priority","ask","propose","abstain"],"preview":true,"standard":["fixture/a"]}
+{"name":"reverse","order":"ba","recommendation":"fixture/a","tools":["local","subscriptions","priority","ask","propose","abstain"],"preview":true,"standard":["fixture/a"]}
+{"name":"swap","order":"ab","recommendation":"fixture/b","tools":["local","subscriptions","priority","ask","propose","abstain"],"preview":true,"standard":["fixture/b"]}
+{"name":"unknown","order":"ab","recommendation":"abstain","tools":["local","subscriptions","priority","ask","propose","abstain"],"preview":false,"standard":null}

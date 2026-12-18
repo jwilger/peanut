@@ -54,7 +54,12 @@ for (const [name, order, pick] of [
           if (++steps > 10) throw Error("unexpected retry");
           const names = r.tools.map((t) => t.name);
           names.forEach((n) => availableTools.add(n));
-          const action = names.includes("ask") && !asks++ ? "ask" : names[0];
+          const action =
+            names.includes("ask") && !asks++
+              ? "ask"
+              : !pick && names.includes("abstain")
+                ? "abstain"
+                : names[0];
           return {
             content: [
               {
@@ -63,6 +68,17 @@ for (const [name, order, pick] of [
                 arguments: {
                   message:
                     action === "ask" ? "Which model verifies?" : recommendation,
+                  ...(action === "propose"
+                    ? {
+                        light: [recommendation],
+                        standard: [recommendation],
+                        strong: [recommendation],
+                        low: "low",
+                        medium: "medium",
+                        high: "high",
+                        assignments: [],
+                      }
+                    : {}),
                 },
               },
             ],
