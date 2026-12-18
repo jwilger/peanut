@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/jwilger/peanut/compare/v0.3.0...v0.4.0) (2026-12-18)
+
+
+### Features
+
+* **setup:** guide model selection with an adaptive interview and manual menus ([65ddd9d](https://github.com/jwilger/peanut/commit/65ddd9d8c5dbb93e079a21113bcac2a0190655b0))
+
 ## [0.3.0](https://github.com/jwilger/peanut/compare/v0.2.0...v0.3.0) (2026-12-18)
 
 
