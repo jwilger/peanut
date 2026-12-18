@@ -42,6 +42,16 @@ const mappingSchema = T.Object(
   {
     classifier: T.Optional(model),
     subscriptions: T.Optional(T.Array(model, list)),
+    setup: T.Optional(
+      T.Object(
+        {
+          local: T.Array(model, { uniqueItems: true }),
+          providers: T.Array(nonblank, { uniqueItems: true }),
+          priority: T.Union([T.Literal("quality"), T.Literal("economy")]),
+        },
+        closed,
+      ),
+    ),
     capability: T.Optional(
       T.Partial(T.Record(tier, T.Array(model, list)), closed),
     ),
@@ -176,7 +186,10 @@ function describe<S extends TSchema>(
     `${path}: ${details}. See README configuration examples.`,
   );
 }
-export function checkMapping(value: unknown, path: string): void {
+export function checkMapping(
+  value: unknown,
+  path: string,
+): asserts value is Static<typeof mappingSchema> {
   if (!Value.Check(mappingSchema, value)) describe(mappingSchema, value, path);
 }
 export function checkProject(

@@ -24,10 +24,10 @@ export type CatalogModel = {
   cost?: { input: number };
 };
 export type Answers = {
-  local?: string;
+  local: string[];
   // Exact covered provider/id entries; a bare provider is a preference only.
-  subscriptions?: string[];
-  providers?: string[];
+  subscriptions: string[];
+  providers: string[];
   priority: "quality" | "economy";
 };
 export type Existing = {
@@ -45,8 +45,17 @@ type Change = { path: string; before: string | undefined; json: string };
 // plus its thinking, so the window must fit ceil(bytes/3) + 2048 tokens.
 export const minContextFor = (bytes: number) => Math.ceil(bytes / 3) + 2048;
 const MAX_PER_TIER = 3;
-const key = (m: CatalogModel) => `${m.provider}/${m.id}`;
+export const key = (m: CatalogModel) => `${m.provider}/${m.id}`;
 const price = (m: CatalogModel) => m.cost?.input;
+
+export function eligible(available: CatalogModel[], minContext: number) {
+  return available.filter(
+    (m) =>
+      m.reasoning &&
+      m.contextWindow >= minContext &&
+      supportedThinkingLevels(m).some((level) => level !== "off"),
+  );
+}
 
 /** Pure decision: ordered capability tiers from the user's answers. */
 export function recommend(
@@ -57,12 +66,7 @@ export function recommend(
 ): Recommendation | undefined {
   // A reasoning model that can only run with thinking off offers nothing a
   // plain model would not, so off-only models are excluded from tiers.
-  const usable = available.filter(
-    (m) =>
-      m.reasoning &&
-      m.contextWindow >= minContext &&
-      supportedThinkingLevels(m).some((level) => level !== "off"),
-  );
+  const usable = eligible(available, minContext);
   if (!usable.length) return undefined;
   const covered = new Set(subscriptions ?? []);
   const providerPref = new Set(providers ?? []);
@@ -104,10 +108,18 @@ export function recommend(
     .filter((m) => covered.has(key(m)))
     .sort(byPriority);
   const capability = {
-    light: tier("Light", local, "local model", (m) => key(m) === local),
+    light: tier(
+      "Light",
+      local.join(", "),
+      "local model",
+      (m) => local.includes(key(m)),
+      local
+        .flatMap((id) => usable.filter((m) => key(m) === id))
+        .slice(0, MAX_PER_TIER),
+    ),
     standard: tier(
       "Standard",
-      subscriptions?.join(", ") ?? providers?.join(", "),
+      [...subscriptions, ...providers].join(", "),
       "subscription provider",
       (m) => covered.has(key(m)) || providerPref.has(m.provider),
       [
@@ -206,6 +218,7 @@ export function prepareChange(
   baseline: Existing,
   updates: {
     capability: Recommendation["capability"];
+    setup: Omit<Answers, "subscriptions">;
     subscriptions?: string[];
   },
 ): Change | ConfigurationError {

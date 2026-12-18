@@ -60,7 +60,7 @@ type Answers = [
   priority?: 0 | 1,
   approve?: boolean,
 ];
-const prompts = ["input", "input", "select", "confirm"];
+const prompts = ["local", "subscriptions", "priority", "confirm"];
 const priorityLabel =
   /\b(?:(quality|accuracy|performance|capability|strength|best|stronger|most capable)|(economy|economical|budget|savings?|affordab\w*|cheap\w*|cost|spend\w*|price))\b/i;
 const priorityOf = (label: string) => {
@@ -111,8 +111,8 @@ test("/peanut setup previews a personal model policy and writes it only with app
         const seen: string[] = [];
         const notices: string[] = [];
         let priorities: string[] = [];
-        let inputs = 0,
-          preview = "",
+        const coverage = answers[1]?.split(", ") ?? [];
+        let preview = "",
           unchangedAtConfirm = false;
         const ctx = {
           cwd,
@@ -121,12 +121,34 @@ test("/peanut setup previews a personal model policy and writes it only with app
           model: available.find((m) => `${m.provider}/${m.id}` === session),
           modelRegistry: { getAvailable: () => available },
           ui: {
-            input: async () => {
-              seen.push("input");
-              return [answers[0], answers[1]][inputs++];
-            },
-            select: async (_title: string, options: string[]) => {
-              seen.push("select");
+            input: async () => assert.fail("No typing identifiers"),
+            select: async (title: string, options: string[]) => {
+              if (title.includes("Setup mode"))
+                return options.find((o) => o.includes("without AI"));
+              if (title.includes("own hardware")) {
+                seen.push("local");
+                return answers[0] === undefined
+                  ? undefined
+                  : options[answers[0] ? 1 : 0];
+              }
+              if (title.includes("Local models"))
+                return (
+                  options.find((o) => o.includes(`[ ] ${answers[0]}`)) ??
+                  options[0]
+                );
+              if (title.includes("Subscription")) {
+                if (!seen.includes("subscriptions")) seen.push("subscriptions");
+                if (answers[1] === undefined) return undefined;
+                const id = coverage.shift();
+                return id
+                  ? options.find((o) =>
+                      o.includes(
+                        `[ ] ${id.includes("/") ? id : "Prefer " + id} `,
+                      ),
+                    )
+                  : options[0];
+              }
+              seen.push("priority");
               priorities = [...options];
               return answers[2] === undefined ? undefined : options[answers[2]];
             },
@@ -317,7 +339,7 @@ test("/peanut setup previews a personal model policy and writes it only with app
     ["economy", economy, [economical, roomy]],
   ] as const) {
     checkOutcome(
-      `${label}: expected the existing four prompts and no write before confirmation`,
+      `${label}: expected guided selections and no write before confirmation`,
       isDeepStrictEqual(outcome.seen, prompts) && outcome.unchangedAtConfirm,
       { seen: outcome.seen, unchangedAtConfirm: outcome.unchangedAtConfirm },
     );
@@ -409,4 +431,120 @@ test("/peanut setup previews a personal model policy and writes it only with app
     },
   );
   assert.deepEqual(failures, []);
+});
+
+test("setup agent adapts the interview, but only selections and approval authorize settings", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "interview-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "peanut.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      capability: { light: [local] },
+      subscriptions: [session],
+    }),
+  );
+  let handler!: Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
+  register(
+    {
+      registerCommand(
+        name: string,
+        opts: Parameters<ExtensionAPI["registerCommand"]>[1],
+      ) {
+        if (name === "peanut") handler = opts.handler;
+      },
+      registerTool() {},
+      on() {},
+    } as unknown as ExtensionAPI,
+    root,
+  );
+  const turns = ["priority", "ask", "local", "subscriptions", "propose"];
+  const requests: string[] = [];
+  const screens: string[] = [];
+  const ctx = {
+    hasUI: true,
+    model: catalog[4],
+    modelRegistry: {
+      getAvailable: () => catalog,
+      complete: async (_: unknown, request: unknown) => {
+        requests.push(JSON.stringify(request));
+        return {
+          content: [
+            {
+              type: "toolCall",
+              name: turns.shift(),
+              arguments: {
+                message: "What matters for this machine?",
+                subscriptions: ["metered/budget"],
+              },
+            },
+          ],
+        };
+      },
+    },
+    ui: {
+      notify() {},
+      select: async (title: string, options: string[]) => {
+        screens.push(title);
+        if (title.includes("Setup mode")) return options[0];
+        if (title.includes("own hardware")) return options[1];
+        if (title.includes("Local models")) {
+          assert.ok(
+            options.some((s) => s.includes(local) && s.includes("configured")),
+          );
+          return options.find((s) => s.includes(`[ ] ${local}`)) ?? options[0];
+        }
+        if (title.includes("Subscription"))
+          assert.ok(options.some((s) => s.includes(`[x] ${session}`)));
+        return options[0];
+      },
+      input: async () => "quiet operation",
+      confirm: async () => true,
+    },
+  } as unknown as ExtensionCommandContext;
+  await handler("setup", ctx);
+  assert.equal(turns.length, 0);
+  assert.match(requests[0], /memoryGiB/);
+  assert.doesNotMatch(requests.join(""), /unused.invalid/);
+  assert.match(requests[2], /quiet operation/);
+  assert.match(screens[1], /priority/i);
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  assert.deepEqual(saved.subscriptions, [session]);
+  assert.deepEqual(saved.setup.local, [local]);
+
+  // Missing tool call falls back once, without losing the prior selections.
+  const many = Array.from({ length: 30 }, (_, i) =>
+    model("other", `peer${i}`, 32768, 1),
+  );
+  const second = {
+    ...ctx,
+    modelRegistry: {
+      ...ctx.modelRegistry,
+      getAvailable: () => [...many, ...catalog],
+    },
+    ui: {
+      ...ctx.ui,
+      select: async (title: string, options: string[]) => {
+        if (title.includes("own hardware")) {
+          assert.ok(options[0].includes(local));
+          return options.find((o) => o.includes("Not sure"));
+        }
+        if (title.includes("Local models")) {
+          assert.match(title, /server/);
+          assert.ok(options.some((o) => o.includes(`[x] ${local}`)));
+          assert.ok(options.some((o) => o.includes("Filter by provider")));
+        }
+        if (title.includes("Subscription"))
+          return (
+            options.find((o) => o.includes(`[x] ${session}`)) ?? options[0]
+          );
+        return options[0];
+      },
+    },
+  } as unknown as ExtensionCommandContext;
+  await handler("setup", second);
+  assert.equal(requests.length, 6);
+  const updated = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(updated.subscriptions, undefined);
+  assert.deepEqual(updated.setup.local, [local]);
 });

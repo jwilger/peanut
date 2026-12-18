@@ -31,15 +31,27 @@ model must be available to a fresh child pi without other extensions.
 ### First run
 
 1. Type `/peanut` for help. In an interactive session run `/peanut setup`.
-   Enter a local `provider/id` your hardware can run. List subscription-covered
-   `provider/id` entries separated by commas (`subscriptions` in personal JSON).
-   A bare provider is a preference, not evidence of coverage. Blank retains prior
-   coverage; `clear` removes it. Peanut uses pi's available reasoning models
+   Choose a conversation with your session model or use the menus without AI.
+   The guide sends model IDs, catalog details, pi host CPU/RAM information and
+   your answers to the session provider (up to six calls, possibly billable).
+   Never enter secrets. If the guide can't continue, the menus still work.
+
+   - Running your own model server? Choose **Yes** and pick local models in
+     preference order. Running pi locally alone doesn't count. Choose **Not sure**
+     for help. A configured model isn't assumed to be local.
+   - Check only models you know your subscription covers. **Prefer** favors a
+     provider without claiming coverage. Use Enter to toggle items, **Done** to
+     keep checked items, or Escape to cancel. Large lists offer a provider filter.
+   - Pick more room for large tasks or lower listed input prices. Peanut remembers
+     these choices in `setup` and exact coverage in `subscriptions` for reruns.
+
+   Peanut uses pi's available reasoning models
    with room for the largest role prompt. It prefers your local choice for light,
    covered choices for standard, and session model for strong. Quality orders
    covered choices and fallbacks by context headroom, economy by input price. Neither
    predicts task success. Review up to three candidates per tier before saving.
    Rerunning replaces the capability lists, not explicit role overrides.
+
 2. From a trusted project root run `/peanut init`. It reads package scripts,
    npm/pnpm/Yarn lockfiles and conventional test directories, without running
    commands. It preserves your settings and asks for missing checks or a test
@@ -54,8 +66,8 @@ model must be available to a fresh child pi without other extensions.
 - `/role facilitator` starts a conversation about the intended behaviour and
   event model. Human approval is required, not inferred from schema validity.
 - `/role project-manager` lets pi choose a proportionate approach to a direct
-  request or approved slice. Ask it, for example, to *deliver AddNote locally,
-  without pushing*. A role change applies to subsequent messages; give the
+  request or approved slice. Ask it, for example, to _deliver AddNote locally,
+  without pushing_. A role change applies to subsequent messages; give the
   objective **after** switching. `conclude` checks its result.
 - `/role off` restores the prior tools, model and effort. Role selection is not
   restored on reload. Re-enter it against the current working tree.

@@ -19,13 +19,10 @@ import {
   prepareChange,
   preview,
   readExisting,
-  recommend,
   saveChange,
-  type Answers,
+  eligible,
 } from "./src/setup.ts";
-
-const QUALITY = "Quality — prefer larger context as headroom";
-const ECONOMY = "Economy — prefer lower listed price";
+import { interview } from "./src/interview.ts";
 
 async function personalSetup(
   ctx: ExtensionCommandContext,
@@ -37,70 +34,35 @@ async function personalSetup(
   const baseline = readExisting(path);
   if (baseline instanceof ConfigurationError)
     return ctx.ui.notify(baseline.message, "error");
-  const local = await ctx.ui.input(
-    "Local model: which provider/id does your hardware run? (blank for none)",
-  );
-  if (local === undefined) return ctx.ui.notify(cancel, "info");
-  const subscription = await ctx.ui.input(
-    "Subscription: which models do you subscribe to, as provider/id, comma separated? Exact provider/id entries count as coverage; a bare provider is a preference only, not coverage. (blank keeps current, clear removes)",
-  );
-  if (subscription === undefined) return ctx.ui.notify(cancel, "info");
-  const raw = subscription.trim();
-  const entries = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  // Exact provider/id entries are coverage; a bare provider is a preference only.
-  const covered = entries.filter((e) => e.includes("/"));
-  const providers = entries.filter((e) => !e.includes("/"));
-  let base = baseline;
-  let subscriptions: string[] | undefined = covered.length
-    ? covered
-    : undefined;
-  if (raw.toLowerCase() === "clear") {
-    const { subscriptions: _removed, ...rest } = baseline.object;
-    base = { text: baseline.text, object: rest };
-  } else if (!covered.length && !providers.length) {
-    // Blank rerun: keep the previous exact coverage rather than lose it.
-    subscriptions = Array.isArray(baseline.object.subscriptions)
-      ? (baseline.object.subscriptions as string[])
-      : undefined;
-  }
-  const priority = await ctx.ui.select("Prefer quality or economy?", [
-    QUALITY,
-    ECONOMY,
-  ]);
-  if (priority === undefined) return ctx.ui.notify(cancel, "info");
-  const answers: Answers = {
-    local: local.trim() || undefined,
-    subscriptions,
-    providers: providers.length ? providers : undefined,
-    priority: priority === ECONOMY ? "economy" : "quality",
-  };
-  const current = ctx.model
-    ? `${ctx.model.provider}/${ctx.model.id}`
-    : undefined;
-  const policy = recommend(
-    ctx.modelRegistry.getAvailable(),
-    answers,
-    current,
-    minContextFor(promptBytes),
-  );
-  if (!policy)
+  const minimum = minContextFor(promptBytes);
+  const models = eligible(ctx.modelRegistry.getAvailable(), minimum);
+  if (!models.length)
     return ctx.ui.notify(
       "No usable reasoning models with enough context; nothing written.",
       "error",
     );
-  const change = prepareChange(path, base, {
-    capability: policy.capability,
-    ...(subscriptions ? { subscriptions } : {}),
-  });
+  const result = await interview(ctx, models, baseline.object, path, minimum);
+  if (result instanceof ConfigurationError)
+    return ctx.ui.notify(result.message, "error");
+  if (!result) return ctx.ui.notify(cancel, "info");
+  const { answers, policy, advice } = result;
+  const { subscriptions, ...setup } = answers;
+  const { subscriptions: _old, ...object } = baseline.object;
+  const change = prepareChange(
+    path,
+    { ...baseline, object },
+    {
+      capability: policy.capability,
+      setup,
+      ...(subscriptions.length ? { subscriptions } : {}),
+    },
+  );
   if (change instanceof ConfigurationError)
     return ctx.ui.notify(change.message, "error");
   if (
     !(await ctx.ui.confirm(
       "Write personal model policy?",
-      preview(policy, change),
+      advice + preview(policy, change),
     ))
   )
     return ctx.ui.notify(cancel, "info");
