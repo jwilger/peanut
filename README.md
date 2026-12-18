@@ -132,7 +132,10 @@ Replace placeholders with `provider/id` entries from `pi --list-models`.
 A missing tier uses the session model. An explicit list uses the first available
 catalogue entry with room for the estimated prompt and a reserve; no matching
 entry is an error. Catalogue availability doesn't guarantee a server is online.
-Pi may clamp thinking to model support. A role override is for a measured trial,
+Setup lists supported thinking levels. `/peanut models` shows the mapped request
+and effective level (`requested→effective`) using pi's model catalogue. New
+measurements use the effective level; older logs may contain requested levels.
+A role override is for a measured trial,
 not a recommendation to move all implementation to a cheaper model.
 
 For Jev, configure the classifier and authenticate in pi. Brief and result text

@@ -240,7 +240,7 @@ export function register(pi: ExtensionAPI, agentDir: string) {
                           .map((x) => `${x.candidate}: ${x.reason}`)
                           .join(", ")}`
                       : "";
-                    return `${r.name} ${pick.model} ${pick.tier}/${pick.effort}→${pick.thinking} (${pick.source}${skips}) ${Buffer.byteLength(r.prompt)} B + AGENTS.md ${s.size(r)} B`;
+                    return `${r.name} ${pick.model} ${pick.tier}/${pick.effort} ${pick.requested ?? pick.effort}→${pick.thinking} (${pick.source}${skips}) ${Buffer.byteLength(r.prompt)} B + AGENTS.md ${s.size(r)} B`;
                   } catch (error) {
                     return `${r.name}: ${error}`;
                   }

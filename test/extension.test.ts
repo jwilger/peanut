@@ -140,3 +140,73 @@ test("/peanut advertises its commands and explains role model selection", async 
     `Missing onboarding output.\nBare: ${help}\nModels: ${session}\n${fallback}`,
   );
 });
+
+test("/peanut explains thinking support and clamping for a sparse model", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "peanut-thinking-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+
+  // pi-ai treats null levels as unsupported and requires explicit opt-in
+  // for xhigh and max. This model can run only off or high.
+  const model = {
+    provider: "fixture",
+    id: "sparse-reasoning",
+    contextWindow: 128_000,
+    reasoning: true,
+    thinkingLevelMap: { minimal: null, low: null, medium: null },
+    cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+  };
+  const id = `${model.provider}/${model.id}`;
+  type Registration = Parameters<ExtensionAPI["registerCommand"]>;
+  const commands = new Map<string, Registration[1]>();
+  register(
+    {
+      registerCommand: (...args: Registration) => commands.set(...args),
+      registerTool: () => {},
+      on: () => {},
+    } as unknown as ExtensionAPI,
+    cwd,
+  );
+  const command = commands.get("peanut");
+  assert.ok(command, "extension registers /peanut");
+  let preview = "";
+  const notices: string[] = [];
+  const ctx = {
+    cwd,
+    hasUI: true,
+    isProjectTrusted: () => true,
+    model,
+    modelRegistry: { getAvailable: () => [model] },
+    ui: {
+      input: async () => "",
+      select: async (_title: string, options: string[]) => options[0],
+      confirm: async (_title: string, message: string) => {
+        preview = message;
+        return false;
+      },
+      notify: (text: string) => notices.push(text),
+    },
+  } as unknown as ExtensionCommandContext;
+  await command.handler("setup", ctx);
+  assert.ok(
+    preview.includes(id),
+    `Expected ${id} in setup preview: ${preview}`,
+  );
+
+  notices.length = 0;
+  await command.handler("models", ctx);
+  const table = notices.join("\n");
+  const row =
+    table.split("\n").find((line) => /\btest-writer\b/.test(line)) ?? "";
+  assert.ok(row.includes(id), `Expected test-writer to select ${id}: ${table}`);
+
+  const missing: string[] = [];
+  if (!/\boff\b/i.test(preview) || !/\bhigh\b/i.test(preview))
+    missing.push("setup preview lists off and high as supported levels");
+  if (
+    !/\bmedium\b\s*(?:→|->)\s*\bhigh\b|\bmedium\b.*\b(?:effective|resolved?|clamped?)\b.*\bhigh\b|\bhigh\b.*\brequested\s*[:=]?\s*medium\b/i.test(
+      row,
+    )
+  )
+    missing.push("models explains medium requested and high effective");
+  assert.deepEqual(missing, [], `Setup preview:\n${preview}\nModels: ${row}`);
+});

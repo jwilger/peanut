@@ -1,8 +1,19 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
+import { clampThinking } from "./thinking.ts";
 const tiers = ["light", "standard", "strong"] as const;
 type Needs = {
   capability: (typeof tiers)[number];
   effort: "low" | "medium" | "high";
+};
+// Catalog entries carry the pi-ai thinking fields when known, so resolution
+// can clamp a requested level to what the model actually supports.
+export type CatalogEntry = {
+  provider: string;
+  id: string;
+  contextWindow: number;
+  reasoning?: boolean;
+  thinkingLevelMap?: ThinkingLevelMap;
 };
 type Thinking = ReturnType<ExtensionAPI["getThinkingLevel"]>;
 export type Mapping = {
@@ -17,6 +28,10 @@ export type Selection = {
   thinking: Thinking;
   tier: (typeof tiers)[number];
   effort: Needs["effort"];
+  // The effort the mapping resolved to, before model clamping: this is what
+  // "requested" means when explaining the effective thinking adjustment.
+  // Optional so test fixtures that build Selections directly still typecheck.
+  requested?: Thinking;
   source: string;
   skipped: { candidate: string; reason: string }[];
 };
@@ -24,7 +39,7 @@ export function explain(
   role: string,
   needs: Needs,
   mapping: Mapping,
-  available: { provider: string; id: string; contextWindow: number }[],
+  available: CatalogEntry[],
   current: string,
   bytes: number,
   escalation: number,
@@ -33,10 +48,10 @@ export function explain(
   const start = tiers.indexOf(capability);
   if (start < 0) throw new Error("Invalid capability for " + role);
   const tier = tiers[Math.min(2, start + escalation)];
-  const thinking = mapping.effort?.[effort] ?? effort;
+  const requested = mapping.effort?.[effort] ?? effort;
   if (
     !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
-      thinking,
+      requested,
     )
   )
     throw new Error("Invalid effort for " + role);
@@ -44,6 +59,7 @@ export function explain(
   const candidates = mapped ?? [current];
   const skipped: { candidate: string; reason: string }[] = [];
   let model: string | undefined;
+  let thinking = requested;
   for (const key of candidates) {
     const match = available.find((m) => `${m.provider}/${m.id}` === key);
     if (!match) {
@@ -55,6 +71,9 @@ export function explain(
       continue;
     }
     model = key;
+    // The chosen model decides the effective level: an unsupported request
+    // clamps to the nearest supported one, so launch and measurement agree.
+    thinking = clampThinking(match, requested);
     break;
   }
   if (!model)
@@ -68,6 +87,7 @@ export function explain(
     thinking,
     tier,
     effort,
+    requested,
     source: mapped ? "capability mapping" : "session default, no mapping",
     skipped,
   };
@@ -76,7 +96,7 @@ export function resolve(
   role: string,
   needs: Needs,
   mapping: Mapping,
-  available: { provider: string; id: string; contextWindow: number }[],
+  available: CatalogEntry[],
   current: string,
   bytes: number,
   escalation: number,

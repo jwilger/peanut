@@ -30,6 +30,18 @@ test("mapping alone changes model and effort, missing and undersized models skip
   assert.equal(choose(mapping, 500, 1).model, "example/b");
   assert.throws(() => choose(mapping, 200000));
 });
+test("explicitly non-reasoning models run with thinking off", () => {
+  const selection = resolve(
+    "maker",
+    { capability: "standard", effort: "medium" },
+    {},
+    [{ ...available[1], reasoning: false }],
+    "example/b",
+    1000,
+    0,
+  );
+  assert.equal(selection.thinking, "off");
+});
 test("total costs include failed tasks", () => {
   const row = {
     role: "maker",

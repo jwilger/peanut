@@ -78,3 +78,10 @@ passed, two failed) and separated zero-attempt rows from worker comparisons
 real history, the local-start implementer group showed 9/12 verified, 530.5s
 and 656,632 tokens per verified result. The $4.01 subtotal was partial, so cost
 per verified result remained unknown and no price-based trial was suggested.
+
+The thinking-level audit reproduced a medium request on an off/high-only model.
+Peanut's regression failed before the fix and passed after one implementation
+retry. The coordinator added a failing non-reasoning case and fixed it (84
+passed). A direct installed-catalogue check resolved ant-ling/Ling-3.0-flash
+to high for medium; isolated pi also displayed a low→medium adjustment. New
+launches and logs use the effective level, not the pre-clamp request.

@@ -6,18 +6,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import {
   checkMapping,
   ConfigurationError,
   parseJson,
   readOptionalText,
 } from "./config.ts";
+import { supportedThinkingLevels } from "./thinking.ts";
 
 export type CatalogModel = {
   provider: string;
   id: string;
   contextWindow: number;
   reasoning?: boolean;
+  thinkingLevelMap?: ThinkingLevelMap;
   cost?: { input: number };
 };
 export type Answers = {
@@ -52,8 +55,13 @@ export function recommend(
   current: string | undefined,
   minContext: number,
 ): Recommendation | undefined {
+  // A reasoning model that can only run with thinking off offers nothing a
+  // plain model would not, so off-only models are excluded from tiers.
   const usable = available.filter(
-    (m) => m.reasoning && m.contextWindow >= minContext,
+    (m) =>
+      m.reasoning &&
+      m.contextWindow >= minContext &&
+      supportedThinkingLevels(m).some((level) => level !== "off"),
   );
   if (!usable.length) return undefined;
   const covered = new Set(subscriptions ?? []);
@@ -134,6 +142,11 @@ export function recommend(
           ? "price unknown"
           : `$${price(m)} input price per million tokens`
       }.`,
+    );
+    // Show the levels the model can actually run, so a clamped request is
+    // predictable before any policy is written.
+    reasons.push(
+      `${id}: supported thinking levels ${supportedThinkingLevels(m).join(", ")}.`,
     );
   }
   reasons.push(
