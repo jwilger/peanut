@@ -126,6 +126,14 @@ type Totals = {
   tokens: number;
   cost: number;
   ms: number;
+  // tokensComplete/costTrue: every run carries a positive reading, so the
+  // subtotal is complete rather than a partial sum of known readings.
+  tokensComplete: boolean;
+  costComplete: boolean;
+  usagePartial: boolean;
+  // workers: at least one run attempted work; zero-attempt rows (interactive
+  // conclusions, no worker) stay descriptive and never support a trial.
+  workers: boolean;
   incomplete: boolean;
 };
 const totals = (key: string, group: Measurement[]): Totals => {
@@ -144,6 +152,10 @@ const totals = (key: string, group: Measurement[]): Totals => {
     ),
     cost: group.reduce((a, r) => a + (positiveReading(r.cost) ? r.cost : 0), 0),
     ms: group.reduce((a, r) => a + r.ms, 0),
+    tokensComplete: group.every((r) => positiveReading(r.tokens)),
+    costComplete: group.every((r) => positiveReading(r.cost)),
+    usagePartial: group.some((r) => r.usageIncomplete),
+    workers: group.some((r) => r.attempts > 0),
     incomplete: group.some(
       (r) =>
         r.usageIncomplete ||
@@ -184,8 +196,17 @@ export function report(rows: Measurement[]) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(row);
   }
-  const all = [...groups].map(([key, group]) => totals(key, group));
-  const lines = [...groups].map(([key, group]) => {
+  // Zero-attempt rows (interactive conclusions, no worker) form their own
+  // descriptive groups so they never inflate worker run counts or trials.
+  const parts: [string, Measurement[]][] = [];
+  for (const [key, group] of groups)
+    for (const part of [
+      group.filter((r) => r.attempts > 0),
+      group.filter((r) => r.attempts === 0),
+    ])
+      if (part.length) parts.push([key, part]);
+  const all = parts.map(([key, group]) => totals(key, group));
+  const lines = parts.map(([key, group]) => {
     const t = totals(key, group);
     const warmups = (["cold", "warm", undefined] as const)
       .filter((w) => group.some((r) => r.warmup === w))
@@ -196,15 +217,30 @@ export function report(rows: Measurement[]) {
       })
       .join(", ");
     const verifiedRates = perVerified(t);
-    const rates = t.incomplete
-      ? "per-verified rates unknown (usage incomplete)"
-      : verifiedRates
-        ? `$${verifiedRates.cost.toFixed(2)}, ${(verifiedRates.ms / 1000).toFixed(1)}s, ${Math.round(verifiedRates.tokens)} tokens per verified`
-        : "no per-verified rates; no run verified";
-    // Partial usage readings must not masquerade as measured totals.
-    const usage = t.incomplete
-      ? "tokens unknown; cost unknown (usage incomplete)"
-      : `${t.tokens} tokens; $${t.cost.toFixed(2)}`;
+    const rates = verifiedRates
+      ? `${(verifiedRates.ms / 1000).toFixed(1)}s${
+          t.tokens > 0
+            ? `, ${Math.round(verifiedRates.tokens)} tokens${t.tokensComplete && !t.usagePartial ? "" : " partial"} per verified`
+            : " per verified; tokens per verified unknown"
+        }${
+          t.costComplete && !t.usagePartial
+            ? `; $${verifiedRates.cost.toFixed(2)} per verified`
+            : "; cost per verified unknown"
+        }`
+      : "no per-verified rates; no run verified";
+    // Each metric stands on its own readings: known subtotals are labeled
+    // partial when any reading is missing or flagged, never as complete.
+    const tokenLabel = t.tokensComplete
+      ? `${t.tokens} tokens${t.usagePartial ? " partial" : ""}`
+      : t.tokens > 0
+        ? `${t.tokens} tokens partial`
+        : "tokens unknown";
+    const costLabel = t.costComplete
+      ? `$${t.cost.toFixed(2)}${t.usagePartial ? " partial" : ""}`
+      : t.cost > 0
+        ? `$${t.cost.toFixed(2)} partial`
+        : "cost unknown";
+    const usage = `${tokenLabel}; ${costLabel}`;
     const subscription = group.map(
       ({ subscriptionCalls, subscriptionTokens }) => ({
         calls:
@@ -239,11 +275,13 @@ export function report(rows: Measurement[]) {
               : ""
           }; plan limits unknown`
         : "; subscription coverage unknown";
-    return `${key}: ${t.verified}/${t.runs} verified; retries ${t.retries}; escalations ${t.escalations}; ${usage}; ${(t.ms / 1000).toFixed(1)}s; ${rates}${coverage}${warmups ? `; ${warmups}` : ""}`;
+    return `${key}${t.workers ? "" : " (zero attempts)"}: ${t.verified}/${t.runs} verified; retries ${t.retries}; escalations ${t.escalations}; ${usage}; ${(t.ms / 1000).toFixed(1)}s; ${rates}${coverage}${warmups ? `; ${warmups}` : ""}`;
   });
   const advice: string[] = [];
   let compared = false;
   for (const [i, t] of all.entries()) {
+    // Zero-attempt groups are descriptive only; they never advise a trial.
+    if (!t.workers) continue;
     if (t.runs < MIN_RUNS) {
       advice.push(
         `${t.model} at ${t.role}/${t.thinking} has ${t.runs} runs; gather at least ${MIN_RUNS} runs per role, model and effort to compare.`,
@@ -259,7 +297,8 @@ export function report(rows: Measurement[]) {
         p.role !== t.role ||
         p.thinking !== t.thinking ||
         p.runs < MIN_RUNS ||
-        p.incomplete
+        p.incomplete ||
+        !p.workers
       )
         continue;
       hasPeer = true;
@@ -287,7 +326,7 @@ export function report(rows: Measurement[]) {
         `${t.model} at ${t.role}/${t.thinking} has no comparable peer; gather at least ${MIN_RUNS} runs of another model at the same role and effort.`,
       );
   }
-  if (!compared && rows.length)
+  if (!compared && all.some((t) => t.workers))
     advice.push(
       `No comparable peers yet; gather at least ${MIN_RUNS} runs per role, model and effort before comparing.`,
     );

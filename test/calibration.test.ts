@@ -35,6 +35,24 @@ const trialOf = (model: string) => {
   );
 };
 
+const rowFor = (text: string, model: string, role = "maker") =>
+  text
+    .split("\n")
+    .find(
+      (line) =>
+        line.includes(role) &&
+        line.includes(`example/${model}`) &&
+        /\bmedium\b/i.test(line),
+    ) ?? "";
+
+const partial = /\bpartial\b/i;
+const unknown = /\b(?:unknown|unavailable|not (?:known|recorded|measured))\b/i;
+const clauses = (row: string) => row.split(/;|,\s+|\.\s+/);
+const unknownMetric = (row: string, metric: RegExp) =>
+  clauses(row).some((part) => metric.test(part) && unknown.test(part));
+const partialMetric = (row: string, reading: RegExp) =>
+  clauses(row).some((part) => reading.test(part) && partial.test(part));
+
 test("report uses observed, verified outcomes to advise calibration without applying changes", () => {
   const history = [
     run({ warmup: "cold", tokens: 120, cost: 0.02, ms: 1000 }),
@@ -202,24 +220,18 @@ test("report distinguishes measured subscription coverage from unknown usage and
     run({ model: "example/mixed", subscriptionCalls: 2 }),
     run({ model: "example/mixed" }),
   ]);
-  const rowFor = (text: string, model: string) =>
-    text
-      .split("\n")
-      .find(
-        (line) =>
-          line.includes(`example/${model}`) &&
-          /\bmaker\b.*\bmedium\b/i.test(line),
-      ) ?? "";
   const partialRow = rowFor(incomplete, "lean");
+  const tokenSubtotal = /\b300\s+(?:\w+\s+){0,2}tokens?\b/i;
+  const costSubtotal = /\$0\.03\b/;
+  const partialUsage = clauses(partialRow).some(
+    (part) =>
+      /\busage(?:\s+totals?)?\b/i.test(part) &&
+      partial.test(part) &&
+      !/\b(?:tokens?|cost|rates?|subscription)\b/i.test(part),
+  );
   const coveredRow = rowFor(measured, "recorded");
   const legacyRow = rowFor(measured, "legacy");
   const mixedRow = rowFor(measured, "mixed");
-  const unknown =
-    /\b(?:unknown|unavailable|not (?:known|recorded|measured))\b/i;
-  const unknownMetric = (row: string, metric: RegExp) =>
-    row
-      .split(/;|,\s+|\.\s+/)
-      .some((part) => metric.test(part) && unknown.test(part));
   const unknownRuns = (row: string, metric: RegExp, count: number) => {
     const runs = new RegExp(`\\b${count}\\s+runs?\\b`, "i");
     return row
@@ -235,10 +247,12 @@ test("report distinguishes measured subscription coverage from unknown usage and
       incomplete,
     ],
     [
-      "incomplete usage marks token and cost totals unknown",
-      unknownMetric(partialRow, /\busage(?:\s+totals?)?\b/i) ||
-        (unknownMetric(partialRow, /\btokens?\b/i) &&
-          unknownMetric(partialRow, /\bcost\b/i)),
+      "incomplete usage labels the 300 observed tokens and $0.03 observed cost as partial, not complete totals",
+      tokenSubtotal.test(partialRow) &&
+        costSubtotal.test(partialRow) &&
+        (partialUsage ||
+          (partialMetric(partialRow, tokenSubtotal) &&
+            partialMetric(partialRow, costSubtotal))),
       partialRow,
     ],
     [
@@ -261,7 +275,7 @@ test("report distinguishes measured subscription coverage from unknown usage and
     ],
     [
       "mixed subscription history labels 4 observed calls and 50 observed tokens as partial",
-      /\bpartial\b/i.test(mixedRow) &&
+      partial.test(mixedRow) &&
         /\b4\s+(?:\w+\s+){0,3}calls?\b|\bcalls?\s*[:=]\s*4\b/i.test(mixedRow) &&
         /\b50\s+(?:\w+\s+){0,3}tokens?\b|\btokens?\s*[:=]\s*50\b/i.test(
           mixedRow,
@@ -282,6 +296,102 @@ test("report distinguishes measured subscription coverage from unknown usage and
       "historical rows without coverage metadata show unknown subscription coverage",
       unknownMetric(legacyRow, /\b(?:subscription|coverage|covered)\b/i),
       legacyRow,
+    ],
+  ];
+  assert.deepEqual(
+    checks
+      .filter(([, pass]) => !pass)
+      .map(([label, , observed]) => `${label}; observed ${observed}`),
+    [],
+  );
+});
+
+test("report retains usable measurements without treating them as worker trial evidence", () => {
+  const lean = run({
+    model: "example/lean",
+    tokens: 100,
+    ms: 1000,
+    cost: 0.01,
+  });
+  const workerHistory = [...runs(run()), ...runs(lean)];
+  const verifierOnly = [
+    ...runs(
+      run({ role: "project-manager", model: "example/pm-steady", attempts: 0 }),
+    ),
+    ...runs({
+      ...lean,
+      role: "project-manager",
+      model: "example/pm-lean",
+      attempts: 0,
+    }),
+  ];
+  const verifierReport = report(verifierOnly);
+  const mixed = report([...workerHistory, ...verifierOnly]);
+  const twoVerified = (row: Run) => [
+    ...runs(row, 2),
+    { ...row, verified: false, verdict: "failed" },
+  ];
+  const noCost = report([
+    ...twoVerified(run()),
+    ...twoVerified({ ...lean, cost: 0 }),
+  ]);
+  const missingToken = report([
+    ...runs(lean, 2),
+    { ...lean, tokens: 0, cost: 0.04, ms: 4000 },
+  ]);
+  const noCostRow = rowFor(noCost, "lean");
+  const missingTokenRow = rowFor(missingToken, "lean");
+  const noCostRates = noCostRow
+    .split(";")
+    .filter((clause) => /\bper[- ]verified\b/i.test(clause))
+    .join("; ");
+  const pmTrial = (text: string) =>
+    trialOf("pm-steady").test(text) || trialOf("pm-lean").test(text);
+  const checks: [string, boolean, string][] = [
+    [
+      "six verifier-only project-manager runs remain visible but produce no trial",
+      Boolean(rowFor(verifierReport, "pm-steady", "project-manager")) &&
+        Boolean(rowFor(verifierReport, "pm-lean", "project-manager")) &&
+        !pmTrial(verifierReport),
+      verifierReport,
+    ],
+    [
+      "mixing the verifier-only runs into worker history preserves only the worker trial",
+      trialOf("lean").test(mixed) &&
+        !trialOf("steady").test(mixed) &&
+        !pmTrial(mixed),
+      mixed,
+    ],
+    [
+      "missing cost is unknown and cannot support a trial in either direction",
+      unknownMetric(noCostRow, /\bcost\b/i) &&
+        !trialOf("lean").test(noCost) &&
+        !trialOf("steady").test(noCost),
+      noCost,
+    ],
+    [
+      "missing cost preserves 300 measured tokens and 3 seconds elapsed",
+      /\b300\s+(?:measured\s+)?tokens?\b/i.test(noCostRow) &&
+        /\b3(?:\.0+)?\s*(?:s\b|sec)/i.test(noCostRow),
+      noCostRow,
+    ],
+    [
+      "missing cost preserves 1.5 seconds and 150 tokens per verified result",
+      /\b1\.50*\s*(?:s\b|sec)/i.test(noCostRates) &&
+        /\b150\s+(?:measured\s+)?tokens?\b/i.test(noCostRates),
+      noCostRow,
+    ],
+    [
+      "a missing token reading leaves a partial subtotal of 200 tokens",
+      partialMetric(missingTokenRow, /\b200\s+(?:\w+\s+){0,2}tokens?\b/i),
+      missingTokenRow,
+    ],
+    [
+      "a missing token reading preserves the full $0.06 cost and 6 seconds elapsed",
+      /\$0\.06\b/.test(missingTokenRow) &&
+        !unknownMetric(missingTokenRow, /\bcost\b/i) &&
+        /\b6(?:\.0+)?\s*(?:s\b|sec)/i.test(missingTokenRow),
+      missingTokenRow,
     ],
   ];
   assert.deepEqual(

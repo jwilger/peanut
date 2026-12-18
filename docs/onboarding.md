@@ -70,3 +70,11 @@ escalations, Astra accepted the fixes (81 green). Even a genuinely free model
 with zero recorded cost is conservatively excluded from price comparisons:
 zero cannot be distinguished from an unreported price. Mixed subscription
 subtotals now show how many runs lack coverage or token readings.
+
+A further audit found that verifier-only conclusions could drive recommendations
+and unknown cost hid elapsed and token evidence. Peanut reproduced both (80
+passed, two failed) and separated zero-attempt rows from worker comparisons
+(82 passed after three implementation attempts). On a later isolated copy of
+real history, the local-start implementer group showed 9/12 verified, 530.5s
+and 656,632 tokens per verified result. The $4.01 subtotal was partial, so cost
+per verified result remained unknown and no price-based trial was suggested.
