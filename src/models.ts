@@ -11,7 +11,15 @@ export type Mapping = {
   capability?: Partial<Record<Needs["capability"], string[]>>;
   effort?: Partial<Record<Needs["effort"], Thinking>>;
 };
-export function resolve(
+export type Selection = {
+  model: string;
+  thinking: Thinking;
+  tier: (typeof tiers)[number];
+  effort: Needs["effort"];
+  source: string;
+  skipped: { candidate: string; reason: string }[];
+};
+export function explain(
   role: string,
   needs: Needs,
   mapping: Mapping,
@@ -19,7 +27,7 @@ export function resolve(
   current: string,
   bytes: number,
   escalation: number,
-) {
+): Selection {
   const { capability, effort } = { ...needs, ...mapping.roles?.[role] };
   const start = tiers.indexOf(capability);
   if (start < 0) throw new Error("Invalid capability for " + role);
@@ -31,15 +39,56 @@ export function resolve(
     )
   )
     throw new Error("Invalid effort for " + role);
-  const candidates = mapping.capability?.[tier] ?? [current];
-  const model = candidates.find((key) =>
-    available.some(
-      (m) =>
-        `${m.provider}/${m.id}` === key &&
-        m.contextWindow >= Math.ceil(bytes / 3) + 2048,
-    ),
+  const mapped = mapping.capability?.[tier];
+  const candidates = mapped ?? [current];
+  const skipped: { candidate: string; reason: string }[] = [];
+  let model: string | undefined;
+  for (const key of candidates) {
+    const match = available.find((m) => `${m.provider}/${m.id}` === key);
+    if (!match) {
+      skipped.push({ candidate: key, reason: "not in the catalog" });
+      continue;
+    }
+    if (match.contextWindow < Math.ceil(bytes / 3) + 2048) {
+      skipped.push({ candidate: key, reason: "context window too small" });
+      continue;
+    }
+    model = key;
+    break;
+  }
+  if (!model)
+    throw new Error(
+      `No available ${tier} model fits ${role}: ${skipped
+        .map((x) => `${x.candidate}: ${x.reason}`)
+        .join(", ")}`,
+    );
+  return {
+    model,
+    thinking,
+    tier,
+    effort,
+    source: mapped ? "capability mapping" : "session default, no mapping",
+    skipped,
+  };
+}
+export function resolve(
+  role: string,
+  needs: Needs,
+  mapping: Mapping,
+  available: { provider: string; id: string; contextWindow: number }[],
+  current: string,
+  bytes: number,
+  escalation: number,
+) {
+  const { model, thinking } = explain(
+    role,
+    needs,
+    mapping,
+    available,
+    current,
+    bytes,
+    escalation,
   );
-  if (!model) throw new Error(`No available ${tier} model fits ${role}`);
   return { model, thinking };
 }
 export type Measurement = {
@@ -54,6 +103,60 @@ export type Measurement = {
   cost: number;
   ms: number;
   verified: boolean;
+  warmup?: "cold" | "warm";
+};
+const MIN_RUNS = 3;
+type Totals = {
+  role: string;
+  model: string;
+  thinking: string;
+  runs: number;
+  verified: number;
+  retries: number;
+  escalations: number;
+  tokens: number;
+  cost: number;
+  ms: number;
+};
+const totals = (key: string, group: Measurement[]): Totals => {
+  const [role, model, thinking] = key.split(" ");
+  return {
+    role,
+    model,
+    thinking,
+    runs: group.length,
+    verified: group.filter((r) => r.verified).length,
+    retries: group.reduce((a, r) => a + Math.max(r.attempts - 1, 0), 0),
+    escalations: group.reduce((a, r) => a + r.escalations, 0),
+    tokens: group.reduce((a, r) => a + r.tokens, 0),
+    cost: group.reduce((a, r) => a + r.cost, 0),
+    ms: group.reduce((a, r) => a + r.ms, 0),
+  };
+};
+const perVerified = (t: Totals) =>
+  t.verified === 0
+    ? undefined
+    : {
+        cost: t.cost / t.verified,
+        ms: t.ms / t.verified,
+        tokens: t.tokens / t.verified,
+      };
+// Floating-point sums can make equal per-verified averages differ by a tiny
+// epsilon; require a real margin before calling cost lower.
+const COST_EPS = 1e-9;
+const dominates = (a: Totals, b: Totals) => {
+  const x = perVerified(a);
+  const y = perVerified(b);
+  return (
+    x !== undefined &&
+    y !== undefined &&
+    a.verified / a.runs >= b.verified / b.runs &&
+    a.retries / a.runs <= b.retries / b.runs &&
+    a.escalations / a.runs <= b.escalations / b.runs &&
+    x.cost + COST_EPS < y.cost &&
+    x.ms < y.ms &&
+    x.tokens < y.tokens
+  );
 };
 export function report(rows: Measurement[]) {
   const groups = new Map<string, Measurement[]>();
@@ -62,16 +165,74 @@ export function report(rows: Measurement[]) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(row);
   }
-  return (
-    [...groups]
-      .map(([key, group]) => {
-        const passed = group.filter((r) => r.verified).length;
-        const cost = group.reduce((a, r) => a + r.cost, 0),
-          seconds = group.reduce((a, r) => a + r.ms, 0) / 1000;
-        const rate = (predicate: (r: Measurement) => boolean) =>
-          `${Math.round((100 * group.filter(predicate).length) / group.length)}%`;
-        return `${key}: ${passed}/${group.length} verified; first pass ${rate((r) => r.verified && r.attempts === 1)}, escalated ${rate((r) => r.escalations > 0)}; $${(cost / (passed || 1)).toFixed(5)}, ${(seconds / (passed || 1)).toFixed(1)}s ${passed ? "per verified task" : "spent without success"}`;
+  const all = [...groups].map(([key, group]) => totals(key, group));
+  const lines = [...groups].map(([key, group]) => {
+    const t = totals(key, group);
+    const warmups = (["cold", "warm", undefined] as const)
+      .filter((w) => group.some((r) => r.warmup === w))
+      .map((w) => {
+        const times = group.filter((r) => r.warmup === w).map((r) => r.ms);
+        const mean = times.reduce((a, b) => a + b, 0) / times.length / 1000;
+        return `${w ?? "unknown warmup"} x${times.length} mean ${mean.toFixed(1)}s`;
       })
-      .join("\n") || "No measurements yet."
+      .join(", ");
+    const verifiedRates = perVerified(t);
+    const rates = verifiedRates
+      ? `$${verifiedRates.cost.toFixed(2)}, ${(verifiedRates.ms / 1000).toFixed(1)}s, ${Math.round(verifiedRates.tokens)} tokens per verified`
+      : "no per-verified rates; no run verified";
+    return `${key}: ${t.verified}/${t.runs} verified; retries ${t.retries}; escalations ${t.escalations}; ${t.tokens} tokens; $${t.cost.toFixed(2)}; ${(t.ms / 1000).toFixed(1)}s; ${rates}${warmups ? `; ${warmups}` : ""}`;
+  });
+  const advice: string[] = [];
+  let compared = false;
+  for (const [i, t] of all.entries()) {
+    if (t.runs < MIN_RUNS) {
+      advice.push(
+        `${t.model} at ${t.role}/${t.thinking} has ${t.runs} runs; gather at least ${MIN_RUNS} runs per role, model and effort to compare.`,
+      );
+      continue;
+    }
+    let hasPeer = false;
+    for (const [j, p] of all.entries()) {
+      if (
+        p.model === t.model ||
+        p.role !== t.role ||
+        p.thinking !== t.thinking ||
+        p.runs < MIN_RUNS
+      )
+        continue;
+      hasPeer = true;
+      if (j <= i) continue;
+
+      compared = true;
+      const winner = dominates(t, p) ? t : dominates(p, t) ? p : undefined;
+      if (winner) {
+        const peer = winner === t ? p : t;
+        advice.push(
+          `Try \`${winner.model}\` for ${t.role} at ${t.thinking}: ${winner.runs} runs beat ${peer.model}'s ${peer.runs} runs on cost, time and tokens per verified with no worse verification, retries or escalations. This is a trial to test, not an applied change.`,
+        );
+      } else {
+        const reason =
+          t.verified === 0 || p.verified === 0
+            ? "at least one model has no verified runs, so per-verified rates cannot be compared"
+            : "neither model dominates";
+        advice.push(
+          `${t.model} vs ${p.model} for ${t.role} at ${t.thinking}: the evidence is ambiguous (${reason}); record more runs before deciding.`,
+        );
+      }
+    }
+    if (!hasPeer)
+      advice.push(
+        `${t.model} at ${t.role}/${t.thinking} has no comparable peer; gather at least ${MIN_RUNS} runs of another model at the same role and effort.`,
+      );
+  }
+  if (!compared && rows.length)
+    advice.push(
+      `No comparable peers yet; gather at least ${MIN_RUNS} runs per role, model and effort before comparing.`,
+    );
+  return (
+    (lines.join("\n") || "No measurements yet.") +
+    (rows.length
+      ? `\n${advice.join("\n")}\nComparisons assume a similar task mix; sparse or mismatched histories limit what these trials can conclude. Costs are estimates from recorded token counts; actual billing depends on your plan, and subscription quota limits may cut a run short.`
+      : "")
   );
 }

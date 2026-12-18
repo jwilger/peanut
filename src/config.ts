@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { Type as T, type TSchema, type Static } from "typebox";
 import { Value } from "typebox/value";
@@ -58,14 +58,56 @@ const mappingSchema = T.Object(
   },
   closed,
 );
-export class ConfigurationError extends Error {}
-function read<S extends TSchema>(path: string, schema: S): Static<S> {
-  let value: unknown;
-  try {
-    value = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
-  } catch (error) {
-    throw new ConfigurationError(`${path}: cannot read JSON: ${error}`);
+type ConfigurationCode =
+  "read" | "invalid-json" | "invalid-config" | "stale" | "write" | "untrusted";
+
+export class ConfigurationError extends Error {
+  readonly code: ConfigurationCode;
+  readonly path: string;
+
+  constructor(
+    code: ConfigurationCode,
+    path: string,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, { cause });
+    this.code = code;
+    this.path = path;
   }
+}
+
+export function readOptionalText(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new ConfigurationError(
+      "read",
+      path,
+      `${path}: cannot read JSON: ${cause}`,
+      cause,
+    );
+  }
+}
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export function parseJson(text: string, path: string): Json {
+  try {
+    return JSON.parse(text);
+  } catch (cause) {
+    throw new ConfigurationError(
+      "invalid-json",
+      path,
+      `${path}: cannot read JSON: ${cause}`,
+      cause,
+    );
+  }
+}
+
+function read<S extends TSchema>(path: string, schema: S): Static<S> {
+  const text = readOptionalText(path);
+  const value = text === undefined ? {} : parseJson(text, path);
   if (!Value.Check(schema, value)) {
     const details = [...Value.Errors(schema, value)]
       .slice(0, 4)
@@ -75,31 +117,71 @@ function read<S extends TSchema>(path: string, schema: S): Static<S> {
       )
       .join("; ");
     throw new ConfigurationError(
+      "invalid-config",
+      path,
       `${path}: ${details}. See README configuration examples.`,
     );
   }
   return value;
 }
-export function readProject(path: string) {
-  const project = read(path, projectSchema);
-  if (project.model !== undefined) {
-    if (
-      isAbsolute(project.model) ||
-      project.model.split(/[\\/]/).includes("..")
-    )
+/** Shared invariant: model and slices must appear together, model project-relative. */
+function checkModelAndSlices(
+  { model, slices }: { model?: string; slices?: string[] },
+  path: string,
+): void {
+  if (model !== undefined) {
+    if (isAbsolute(model) || model.split(/[\\/]/).includes(".."))
       throw new ConfigurationError(
+        "invalid-config",
+        path,
         `${path}: model must be a project-relative path`,
       );
-    if (!project.slices)
+    if (!slices)
       throw new ConfigurationError(
+        "invalid-config",
+        path,
         `${path}: provide slices for the configured model`,
       );
-  } else if (project.slices)
+  } else if (slices)
     throw new ConfigurationError(
+      "invalid-config",
+      path,
       `${path}: provide model for the configured slices`,
     );
+}
+export function readProject(path: string) {
+  const project = read(path, projectSchema);
+  checkModelAndSlices(project, path);
   return project;
 }
 export function readMapping(path: string) {
   return read(path, mappingSchema);
+}
+function describe<S extends TSchema>(
+  schema: S,
+  value: unknown,
+  path: string,
+): never {
+  const details = [...Value.Errors(schema, value)]
+    .slice(0, 4)
+    .map(
+      (e) =>
+        `${e.instancePath || "/"} ${e.keyword === "boolean" ? "unknown setting" : e.message}`,
+    )
+    .join("; ");
+  throw new ConfigurationError(
+    "invalid-config",
+    path,
+    `${path}: ${details}. See README configuration examples.`,
+  );
+}
+export function checkMapping(value: unknown, path: string): void {
+  if (!Value.Check(mappingSchema, value)) describe(mappingSchema, value, path);
+}
+export function checkProject(
+  value: unknown,
+  path: string,
+): asserts value is Static<typeof projectSchema> {
+  if (!Value.Check(projectSchema, value)) describe(projectSchema, value, path);
+  checkModelAndSlices(value, path);
 }

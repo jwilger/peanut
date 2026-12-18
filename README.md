@@ -28,8 +28,27 @@ For persistent use, `pi install /absolute/path/to/peanut` loads that checkout.
 Peanut needs no server, separate TEML installation or other plugin. The default
 model must be available to a fresh child pi without other extensions.
 
-- `/peanut models` lists the eight roles, selected models, requested thinking
-  levels, contract plus knowledge bytes and the project's root AGENTS.md bytes.
+### First run
+
+1. Type `/peanut` for help. In an interactive session run `/peanut setup`.
+   Enter a local `provider/id` your hardware can run and a subscription provider
+   if applicable (blank for neither). Peanut uses pi's available reasoning models
+   with room for the largest role prompt. It prefers your local choice for light,
+   subscription provider for standard, and session model for strong. Quality
+   orders fallbacks by context headroom, economy by listed input price. Neither
+   predicts task success. Review up to three candidates per tier before saving.
+   Rerunning replaces the capability lists, not explicit role overrides.
+2. From a trusted project root run `/peanut init`. It reads package scripts,
+   npm/pnpm/Yarn lockfiles and conventional test directories, without running
+   commands. It preserves your settings and asks for missing checks or a test
+   glob. Review commands carefully: workers can run them after setup.
+3. Both commands show the path and exact JSON. Escape or decline to leave the
+   file alone. Run `/peanut models` to check all eight choices, fallback reasons,
+   thinking levels and role plus AGENTS.md sizes. Project context or a large
+   request can rule out a model that fit at setup.
+
+### Work and reassess
+
 - `/role facilitator` starts a conversation about the intended behaviour and
   event model. Human approval is required, not inferred from schema validity.
 - `/role project-manager` lets pi choose a proportionate approach to a direct
@@ -43,7 +62,16 @@ model must be available to a fresh child pi without other extensions.
   `implementer`, `reviewer`, `investigator`, `deliverer`. The `verifier` runs
   automatically in a separate read-only process. Don't ask read-only agents
   to run shell commands; include relevant command evidence in the brief.
-- `/peanut report` shows aggregate outcomes and costs. It never controls routing.
+- `/peanut report` groups attempts by starting role, model and thinking level.
+  Compare similar work at the same effort. Try another model via a personal
+  override and collect at least three dispatches per variant. Peanut suggests
+  a trial only for lower cost, time **and** tokens per verified result with no
+  worse verification, retry or escalation rates. Failed work counts. The report
+  never changes routing. Estimates are not bills or remaining subscription
+  quota. Explicit `warmup` labels (`cold` or `warm`) are shown separately;
+  pi does not supply them by default, so slow starts remain unknown.
+
+See [the onboarding trial](docs/onboarding.md) for real results and limitations.
 
 ## Project settings
 

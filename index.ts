@@ -1,5 +1,6 @@
 import {
   type ExtensionAPI,
+  type ExtensionCommandContext,
   type ExtensionContext,
   getAgentDir,
   CONFIG_DIR_NAME,
@@ -9,9 +10,83 @@ import { join } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { loadRoles, type Role, type Outcome } from "./src/runtime.ts";
 import { snapshot } from "./src/checks.ts";
-import { resolve, report } from "./src/models.ts";
+import { explain, report } from "./src/models.ts";
 import { ConfigurationError, readProject, readMapping } from "./src/config.ts";
 import { run } from "./src/session.ts";
+import { projectInit } from "./src/init.ts";
+import {
+  minContextFor,
+  prepareChange,
+  preview,
+  readExisting,
+  recommend,
+  saveChange,
+  type Answers,
+} from "./src/setup.ts";
+
+const QUALITY = "Quality — prefer larger context as headroom";
+const ECONOMY = "Economy — prefer lower listed price";
+
+async function personalSetup(
+  ctx: ExtensionCommandContext,
+  agentDir: string,
+  promptBytes: number,
+) {
+  const path = join(agentDir, "peanut.json");
+  const cancel = "Peanut setup cancelled; nothing written.";
+  const baseline = readExisting(path);
+  if (baseline instanceof ConfigurationError)
+    return ctx.ui.notify(baseline.message, "error");
+  const local = await ctx.ui.input(
+    "Local model: which provider/id does your hardware run? (blank for none)",
+  );
+  if (local === undefined) return ctx.ui.notify(cancel, "info");
+  const subscription = await ctx.ui.input(
+    "Subscription: which model provider do you subscribe to? (blank for none)",
+  );
+  if (subscription === undefined) return ctx.ui.notify(cancel, "info");
+  const priority = await ctx.ui.select("Prefer quality or economy?", [
+    QUALITY,
+    ECONOMY,
+  ]);
+  if (priority === undefined) return ctx.ui.notify(cancel, "info");
+  const answers: Answers = {
+    local: local.trim() || undefined,
+    subscription: subscription.trim() || undefined,
+    priority: priority === ECONOMY ? "economy" : "quality",
+  };
+  const current = ctx.model
+    ? `${ctx.model.provider}/${ctx.model.id}`
+    : undefined;
+  const policy = recommend(
+    ctx.modelRegistry.getAvailable(),
+    answers,
+    current,
+    minContextFor(promptBytes),
+  );
+  if (!policy)
+    return ctx.ui.notify(
+      "No usable reasoning models with enough context; nothing written.",
+      "error",
+    );
+  const change = prepareChange(path, baseline, {
+    capability: policy.capability,
+  });
+  if (change instanceof ConfigurationError)
+    return ctx.ui.notify(change.message, "error");
+  if (
+    !(await ctx.ui.confirm(
+      "Write personal model policy?",
+      preview(policy, change),
+    ))
+  )
+    return ctx.ui.notify(cancel, "info");
+  const error = saveChange(change);
+  ctx.ui.notify(
+    error ? error.message : `Wrote personal model policy to ${path}.`,
+    error ? "error" : "info",
+  );
+}
 
 function toolSettings(ctx: ExtensionContext, agentDir: string) {
   try {
@@ -25,6 +100,8 @@ function settings(ctx: ExtensionContext, agentDir: string) {
   const path = join(ctx.cwd, CONFIG_DIR_NAME, "peanut.json");
   if (existsSync(path) && !ctx.isProjectTrusted())
     throw new ConfigurationError(
+      "untrusted",
+      path,
       "Trust the project before using Peanut checks",
     );
   const project = readProject(path);
@@ -37,7 +114,7 @@ function settings(ctx: ExtensionContext, agentDir: string) {
   const available = ctx.modelRegistry.getAvailable();
   const current = `${ctx.model?.provider}/${ctx.model?.id}`;
   const choose = (r: Role, level = 0, extra = 0, strong = false) =>
-    resolve(
+    explain(
       r.name,
       r.needs,
       strong ? { ...mapping, roles: {} } : mapping,
@@ -90,8 +167,33 @@ export function register(pi: ExtensionAPI, agentDir: string) {
       }
     | undefined;
   pi.registerCommand("peanut", {
-    description: "models | report",
+    description:
+      "setup (personal policy) | init (project setup) | models | report",
     handler: async (args, ctx) => {
+      if (args.trim() === "setup") {
+        if (ctx.hasUI)
+          await personalSetup(
+            ctx,
+            agentDir,
+            Math.max(
+              0,
+              ...[...roles.values()].map((r) => Buffer.byteLength(r.prompt)),
+            ),
+          );
+        else
+          console.error(
+            "Peanut setup requires an interactive session; nothing written.",
+          );
+        return;
+      }
+      if (args.trim() === "init") {
+        if (ctx.hasUI) await projectInit(ctx);
+        else
+          console.error(
+            "Peanut init requires an interactive session; nothing written.",
+          );
+        return;
+      }
       const s = settings(ctx, agentDir);
       const text =
         args.trim() === "report"
@@ -104,16 +206,23 @@ export function register(pi: ExtensionAPI, agentDir: string) {
                     .map((line) => JSON.parse(line))
                 : [],
             )
-          : [...roles.values()]
-              .map((r) => {
-                try {
-                  const pick = s.choose(r);
-                  return `${r.name} ${pick.model} ${pick.thinking} ${Buffer.byteLength(r.prompt)} B + AGENTS.md ${s.size(r)} B`;
-                } catch (error) {
-                  return `${r.name}: ${error}`;
-                }
-              })
-              .join("\n");
+          : args.trim() === ""
+            ? "Peanut: /peanut setup | init | models | report. setup proposes a personal model policy in the agent directory; init proposes project checks and test paths in .pi/peanut.json; models explains role model selection; report summarises measurements."
+            : [...roles.values()]
+                .map((r) => {
+                  try {
+                    const pick = s.choose(r);
+                    const skips = pick.skipped.length
+                      ? `; skipped ${pick.skipped
+                          .map((x) => `${x.candidate}: ${x.reason}`)
+                          .join(", ")}`
+                      : "";
+                    return `${r.name} ${pick.model} ${pick.tier}/${pick.effort}→${pick.thinking} (${pick.source}${skips}) ${Buffer.byteLength(r.prompt)} B + AGENTS.md ${s.size(r)} B`;
+                  } catch (error) {
+                    return `${r.name}: ${error}`;
+                  }
+                })
+                .join("\n");
       if (ctx.hasUI) ctx.ui.notify(text, "info");
       else console.error(text);
     },
