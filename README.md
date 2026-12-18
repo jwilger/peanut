@@ -4,6 +4,14 @@ A pi extension for software development with role contracts instead of a fixed
 workflow. A role specifies what must already be true, what it must leave true,
 which tools it can use and the engineering constraints that matter to it.
 
+## Where to look
+
+- [Product](PRODUCT.md): purpose, scope and limits of this personal workbench.
+- [Architecture](ARCHITECTURE.md): constraints for new and modified code;
+  [decision records](docs/adr/README.md) explain why and when to revisit.
+- [Roadmap](ROADMAP.md): future work, including [proposed judgment evaluations](docs/research/decision-authority.md).
+  The current guide explains choices but does not decide the model ranking.
+
 ## Development
 
 With Nix flakes enabled, run `nix develop` from the checkout root. The shell
@@ -162,7 +170,7 @@ independent verification, with no extra classifier-triggered review or shortcut.
 Role files in `agents/` contain YAML front matter and a short purpose. Each
 `pre` or `post` entry has `say` and optionally a `check`; see `agents/implementer.md`.
 Shared `knowledge/` topics are included only by name. Run `npm test` and
-`npm run check` after editing. More: [design](docs/plan.md), [trial](docs/trial/README.md).
+`npm run check` after editing. More: [original plan](docs/plan.md), [trial](docs/trial/README.md).
 
 A failed pre-check returns the reason before starting a worker. Prose preconditions
 rely on the worker. A `done` claim must pass the live post-checks and independent
