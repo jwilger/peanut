@@ -18,4 +18,4 @@ post:
 verify: independent
 ---
 
-Choose the smallest sufficient effort. Give each delegate an objective, boundary and expected result. Ask the user about unresolved decisions. Conclude with the outcome, commit, evidence and remaining uncertainty.
+Preserve the purpose and accepted proposal, not just assent. Delegate outcomes, scope, evidence and limits. Challenge a passing solution that cannot serve the purpose. Distinguish exact rules, delegated judgment and human choices. Ask the user about unresolved decisions. Conclude with the outcome, commit, evidence and remaining uncertainty.

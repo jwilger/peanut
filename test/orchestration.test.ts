@@ -67,6 +67,27 @@ function done(summary: string) {
   return { status: "done" as const, summary, cost: 0.5, tokens: 12 };
 }
 
+test("both engineer and independent judge get project direction and scoped learning boundaries", async (t) => {
+  const f = fixture(t);
+  const observed: string[] = [];
+  const result = await f.start(async (o) => {
+    observed.push(o.prompt);
+    if (observed.length === 1) {
+      writeFileSync(join(f.cwd, "implemented"), "");
+      writeFileSync(join(f.cwd, "checked"), "");
+      return done("Scoped proposal only");
+    }
+    return done("1 PASS source:1\n2 PASS source:2");
+  });
+  assert.equal(result.status, "done");
+  assert.equal(observed.length, 2);
+  for (const context of observed) {
+    assert.match(context, /ARCHITECTURE\.md/);
+    assert.match(context, /migration/i);
+    assert.match(context, /correction.*(authority|permission)/i);
+  }
+});
+
 test("missing post-check and green baseline each refuse before worker or verifier", async (t) => {
   const f = fixture(t);
   delete f.checks.static;
