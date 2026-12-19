@@ -45,10 +45,11 @@ const child = mode === "--mode";
 assert.ok(child || mode === "--check" || mode === "--run");
 const caseName =
   (child ? process.env.PEANUT_ENGINEERING_CASE : args[0]) ?? "initial";
+const noDispatch = caseName === "plain-pilot" || caseName === "plain-fresh";
 const coupledCase =
-  caseName === "coupled"
+  caseName === "coupled" || caseName === "plain-pilot"
     ? coupled
-    : caseName === "coupled-fresh"
+    : caseName === "coupled-fresh" || caseName === "plain-fresh"
       ? coupledFresh
       : undefined;
 const auditedCase = caseName === "audited" || coupledCase !== undefined;
@@ -201,7 +202,9 @@ async function setup(
           : "";
       const allowed =
         (name === "bash" && commands.includes(command)) ||
-        (name === "dispatch" && (arm === "peanut" || arm === "direct")) ||
+        (name === "dispatch" &&
+          !noDispatch &&
+          (arm === "peanut" || arm === "direct")) ||
         (name === "conclude" && arm === "peanut") ||
         (name === "finish" && arm === "child") ||
         (name === "read" && pathIs(readable)) ||
@@ -453,7 +456,7 @@ async function trial(arm: string) {
       arm,
       arm === "peanut"
         ? [...core, "dispatch", "conclude"]
-        : arm === "direct"
+        : arm === "direct" && !noDispatch
           ? [...core, "dispatch"]
           : core,
       trace,
@@ -489,10 +492,15 @@ async function trial(arm: string) {
           assert.equal(data.activeRole(), undefined);
           assert.deepEqual(
             [...session.getActiveToolNames()].sort(),
-            [...core, "dispatch"].sort(),
+            (noDispatch ? [...core] : [...core, "dispatch"]).sort(),
           );
         }
       }
+      if (noDispatch)
+        assert.deepEqual(
+          [...session.getActiveToolNames()].sort(),
+          [...core].sort(),
+        );
       assert.equal(`${session.model?.provider}/${session.model?.id}`, route);
       assert.equal(session.thinkingLevel, thinking);
       if (mode === "--run") {
@@ -840,13 +848,17 @@ else if (replayCase) await runSubmissionReplay();
 else {
   if (mode === "--run") assert.equal(process.env.PEANUT_LIVE, "yes");
   const arms =
-    caseName === "coupled-fresh"
-      ? ["peanut", "direct"]
-      : auditedCase
-        ? ["direct", "peanut"]
-        : caseName === "fresh"
+    caseName === "plain-pilot"
+      ? ["direct", "plain"]
+      : caseName === "plain-fresh"
+        ? ["plain", "direct"]
+        : caseName === "coupled-fresh"
           ? ["peanut", "direct"]
-          : ["plain", "peanut"];
+          : auditedCase
+            ? ["direct", "peanut"]
+            : caseName === "fresh"
+              ? ["peanut", "direct"]
+              : ["plain", "peanut"];
   for (const arm of arms) {
     const armStart = performance.now();
     const result = await trial(arm);
@@ -886,9 +898,10 @@ else {
           0,
         );
         const reconciled =
-          result.report?.includes(`Total: ${assignmentTokens} tokens (`) ===
-            true &&
-          !result.report.includes("missing token reading") &&
+          (arm === "plain"
+            ? assignmentTokens === result.stats.total
+            : result.report?.includes(`Total: ${assignmentTokens} tokens (`) ===
+                true && !result.report.includes("missing token reading")) &&
           requests.length === usage.length &&
           usage
             .filter((event) => event.arm === arm)
