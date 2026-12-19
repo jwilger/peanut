@@ -35,6 +35,10 @@ script = [
         {"test": "cargo test", "static": "cargo check", "tests": ["tests/**"]},
     ),
     (None, "Both drafts ready."),
+    ("setup_personal", {"message": "Duplicate", "standard": route + route}),
+    (None, "Duplicate revision attempted."),
+    ("setup_personal", {"message": "Corrected", "standard": route}),
+    (None, "Valid correction ready."),
     (None, "No, nothing was written."),
     (
         "setup_project",
@@ -171,6 +175,13 @@ with tempfile.TemporaryDirectory() as tmp:
         screen("peanut")
         send("/peanut setup Configure both scopes", "Enter")
         screen("Both drafts ready.")
+        send("Revise with a duplicate model", "Enter")
+        screen("Duplicate revision attempted.")
+        send("/peanut review personal", "Enter")
+        screen("Correct the rejected revision")
+        assert not personal.exists()
+        send("Keep just one copy instead", "Enter")
+        screen("Valid correction ready.")
         send("/peanut review personal", "Enter")
         screen("personal file", "Home/End", "Esc: discuss")
         send("Down")

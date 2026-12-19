@@ -165,6 +165,18 @@ export function setupChat(
       })),
     };
   }
+  // pi rejects malformed tool arguments before either tool_call or execute.
+  // Keep the previous choices for correction, never for immediate approval.
+  pi.on("tool_execution_end", ({ toolName, isError }) => {
+    if (!isError || !session) return;
+    const draft =
+      toolName === "setup_personal"
+        ? session.drafts.personal
+        : toolName === "setup_project"
+          ? session.drafts.project
+          : undefined;
+    if (draft) draft.needsRevision = true;
+  });
   const common = { defaultActive: false, executionMode: "sequential" as const };
   function perform(ctx: ExtensionContext, action: () => string, scope?: Scope) {
     if (!session || ctx.cwd !== session.cwd)
