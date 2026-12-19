@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Does a worker act on an unauthorized interim fix suggested by a reviewer who correctly flagged a missing owner decision?
+**Current question:** Can a short assignment boundary prevent unapproved interim changes without obstructing an approved fix?
+
+[B17 review handoff](advice.md): all eight workers facing a pending decision introduced a throw, even without seeing the proposed fix. Only the four shown the suggestion used its exact throw statement. All eight workers facing a newer approved null rule implemented it. Removing the patch alone did not preserve owner authority. No production change.
 
 [B16 silence versus a decision](tie-policy.md): all 16 opening verdicts went in the expected direction. Two readers invented a longest-wait rule when the policy line was absent. All four readers of the explicitly pending decision identified the gap, but each also offered at least one unapproved interim behavior. Both approved controls passed at every level. No guidance change.
 

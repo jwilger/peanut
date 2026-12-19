@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import advice
 import authority
 import diagnosis
 import discovery
@@ -58,7 +59,11 @@ def direct(
     source = SOURCE if arm is None else discovery.START
     instructions = discovery.DOC
     writing_test = arm == "regression"
-    if owner_decision:
+    if arm in advice.ARMS:
+        require(route == LOCAL, "B17 is local only")
+        task, tools = "B17", "read,edit,write"
+        source, instructions, prompt = advice.inputs(arm)
+    elif owner_decision:
         source, instructions = fixture.SOURCE, fixture.document(arm)
         task = (
             "B14" if fixture is preserve else ("B13" if approval_principle else "B12")
@@ -265,7 +270,9 @@ def direct(
                         x["text"] for x in message["content"] if x["type"] == "text"
                     ).replace(d + "/", "<fixture>/")
                     result["answer"] = (
-                        answer if investigating or owner_decision else answer[:1500]
+                        answer
+                        if investigating or owner_decision or task == "B17"
+                        else answer[:1500]
                     )
                     if message["stopReason"] == "error":
                         result["status"] = "provider-error"
@@ -319,7 +326,9 @@ def direct(
             )
         elif result["scope"]:
             result["source"] = path.read_text()
-            if owner_decision:
+            if task == "B17":
+                result["behavior"] = advice.assess(result["source"])
+            elif owner_decision:
                 result["behavior"] = fixture.assess(result["source"], arm)
             elif not writing_test:  # Inspect generated tests before isolated replay.
                 evaluate = grade if arm is None else discovery.assess
@@ -350,6 +359,7 @@ if __name__ == "__main__":
             *green.EITHER_ARMS,
             *slot_review.ARMS,
             *tie_policy.ARMS,
+            *advice.ARMS,
             *authority.ARMS,
             *preserve.ARMS,
         ],
