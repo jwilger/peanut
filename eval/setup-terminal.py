@@ -45,6 +45,8 @@ script = [
         {"test": "cargo test --lib"},
     ),
     (None, "Project draft revised."),
+    ("setup_project", {"restore": ["static"]}),
+    (None, "Static check withdrawn."),
 ]
 
 
@@ -228,12 +230,17 @@ with tempfile.TemporaryDirectory() as tmp:
         send("Revise test to cargo test --lib", "Enter")
         screen("Project draft revised.")
         send("/peanut review project", "Enter")
+        screen("cargo test --lib", "cargo check", "Esc: discuss")
+        send("Escape")
+        send("Keep tests and paths, leave static unconfigured", "Enter")
+        screen("Static check withdrawn.")
+        send("/peanut review project", "Enter")
         screen("cargo test --lib", "Esc: discuss")
         send("r")
         screen("Enter / Esc: No", "Y: Yes")
         send("y")
         assert json.loads(project.read_text()) == {
-            "checks": {"test": "cargo test --lib", "static": "cargo check"},
+            "checks": {"test": "cargo test --lib"},
             "paths": {"tests": ["tests/**"]},
         }
         assert personal.read_bytes() == saved

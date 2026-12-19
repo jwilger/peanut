@@ -182,6 +182,50 @@ test("project edits preserve omitted checks, pending paths and unrelated setting
     paths: { ...saved.paths, tests: ["new/**"] },
   });
 });
+test("withdraw a draft-only static check without losing either scope", async (t) => {
+  const f = fixture(t);
+  await f.command("setup");
+  await f.call("setup_personal", policy);
+  await f.call("setup_project", project);
+  await f.review("project", ["\x1b"]);
+  assert.match(
+    await f.call("setup_project", { restore: ["static"] }),
+    /review project/,
+  );
+  await f.review("project", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.repo, "utf8")), {
+    checks: { test: project.test },
+    paths: { tests: project.tests },
+  });
+  await f.review("personal", ["r", "y"]);
+  assert.deepEqual(
+    JSON.parse(readFileSync(f.personal, "utf8")).capability.standard,
+    policy.standard,
+  );
+});
+test("project undo restores saved values, removes draft-only groups and refuses conflicting patches", async (t) => {
+  const f = fixture(t);
+  mkdirSync(join(f.cwd, ".pi"));
+  const original = { checks: { lint: "lint", test: "old" }, context: false };
+  writeFileSync(f.repo, JSON.stringify(original));
+  await f.command("init");
+  await f.call("setup_project", project);
+  assert.match(
+    await f.call("setup_project", { test: "other", restore: ["test"] }),
+    /No change/,
+  );
+  await f.review("project", ["r", "y"]);
+  assert.equal(readFileSync(f.repo, "utf8"), JSON.stringify(original));
+  assert.match(
+    await f.call("setup_project", { restore: ["test", "tests"] }),
+    /review project/,
+  );
+  await f.review("project", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.repo, "utf8")), {
+    ...original,
+    checks: { ...original.checks, static: project.static },
+  });
+});
 test("partial project revisions reject empty, invalid and stale changes without writing", async (t) => {
   const f = fixture(t);
   await f.command("init");

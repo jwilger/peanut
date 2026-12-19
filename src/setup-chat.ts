@@ -338,9 +338,24 @@ export function setupChat(
     name: "setup_project",
     label: "Draft project settings",
     description:
-      "Draft only requested project changes. Omit unchanged or unavailable checks and paths; omitted fields retain pending or existing settings. Never executes or writes.",
+      "Draft only requested project changes. Omission keeps pending or existing settings. Use restore to withdraw a proposed command or test paths without losing other choices. Never executes or writes.",
     parameters: T.Object(
       {
+        restore: T.Optional(
+          T.Array(
+            T.Union([
+              T.Literal("test"),
+              T.Literal("static"),
+              T.Literal("tests"),
+            ]),
+            {
+              minItems: 1,
+              uniqueItems: true,
+              description:
+                "Return these fields to their original values or absence. Do not also replace them.",
+            },
+          ),
+        ),
         test: T.Optional(T.String({ description: "Test command" })),
         static: T.Optional(T.String({ description: "Static check command" })),
         tests: T.Optional(
@@ -362,8 +377,35 @@ export function setupChat(
           }
           const updated: unknown = prior ? JSON.parse(prior.json) : disk.object;
           checkProject(updated, path);
-          const { test, static: staticCheck, tests } = args;
+          const { test, static: staticCheck, tests, restore = [] } = args;
+          if (restore.length && !prior)
+            throw Error("No pending project draft to revise.");
+          checkProject(disk.object, path);
+          for (const field of restore) {
+            if (args[field] !== undefined)
+              throw Error(`Cannot restore and replace ${field} together.`);
+            if (field === "tests") {
+              const saved = disk.object.paths?.tests;
+              if (saved) (updated.paths ??= {}).tests = saved;
+              else delete updated.paths?.tests;
+              if (
+                !disk.object.paths &&
+                !Object.keys(updated.paths ?? {}).length
+              )
+                delete updated.paths;
+            } else {
+              const saved = disk.object.checks?.[field];
+              if (saved) (updated.checks ??= {})[field] = saved;
+              else delete updated.checks?.[field];
+              if (
+                !disk.object.checks &&
+                !Object.keys(updated.checks ?? {}).length
+              )
+                delete updated.checks;
+            }
+          }
           if (
+            !restore.length &&
             test === undefined &&
             staticCheck === undefined &&
             tests === undefined
