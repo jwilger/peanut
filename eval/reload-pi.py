@@ -224,10 +224,31 @@ def goal_continuity(rpc, b, select):
     assert len(Provider.calls) == 4 and all(
         f'goal_id="{goal_id}"' in call for call in Provider.calls[2:]
     ), Provider.calls
-    assert rpc.request("get_state")["sessionId"] == before["sessionId"]
+    after = rpc.request("get_state")
+    assert after["sessionId"] == before["sessionId"]
     assert str(b) in text(rpc.prompt("Probe status new snapshot"))
     print(
-        "Same pi session and active goal resumed automatically after reload; snapshot B confirmed."
+        json.dumps(
+            {
+                "result": "pass",
+                "before": {
+                    "sessionId": before["sessionId"],
+                    "goalId": goal_id,
+                    "status": receipt["status"],
+                    "snapshot": "A",
+                },
+                "firstAutomaticTurn": {
+                    "sessionId": after["sessionId"],
+                    "goalId": observed["id"],
+                    "status": observed["status"],
+                    "snapshot": "B",
+                    "checkpoint": Provider.calls[2],
+                    "objective": OBJECTIVE,
+                },
+                "scriptedRequests": len(Provider.calls),
+            },
+            sort_keys=True,
+        )
     )
 
 
