@@ -13,6 +13,7 @@ from typing import Any
 
 import diagnosis
 import discovery
+import predicates
 from packing import PROMPT, SOURCE, TARGET, grade
 
 HERE = Path(__file__).resolve().parent
@@ -30,14 +31,16 @@ def deadline(*_):
 
 def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     intervention = arm in ("plain", "counterexample")
-    investigating = intervention or arm in ("source", "trace")
+    investigating = intervention or arm in ("source", "trace", "predicate")
     require(not fixed_pack or investigating, "Fixed packs require a diagnosis arm")
     source = SOURCE if arm is None else discovery.START
     if investigating:
         if fixed_pack:
             source = diagnosis.FIXED_PACK
         tools = "read"
-        if intervention:
+        if arm == "predicate":
+            task, prompt = "B6", predicates.QUESTION
+        elif intervention:
             task = "B5"
             prompt = diagnosis.QUESTION
             if arm == "counterexample":
@@ -80,7 +83,7 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
         doc = Path(d) / "README.md"
         if arm is not None:
             result["arm"] = arm
-            if intervention:
+            if intervention or arm == "predicate":
                 result["fixture"] = "fixed" if fixed_pack else "original"
             doc.write_text(discovery.DOC)
         try:
@@ -256,7 +259,15 @@ if __name__ == "__main__":
     parser.add_argument("replicate", type=int)
     parser.add_argument(
         "--arm",
-        choices=["inline", "discover", "source", "trace", "plain", "counterexample"],
+        choices=[
+            "inline",
+            "discover",
+            "source",
+            "trace",
+            "plain",
+            "counterexample",
+            "predicate",
+        ],
     )
     parser.add_argument("--fixed-pack", action="store_true")
     parser.add_argument("--live", action="store_true")

@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Can local workers encode the diagnosis as a correct executable predicate? [B5 counterexamples](counterexamples.md) found that prompting for a counterexample gained one sound witness on the fixed fixture but no complete diagnoses (0/4 in both arms). The apparent gain on the original fixture depended on how the reviewer handled misleading prose and self-corrections. Don't add the instruction.
+**Current question:** Does the gap between correct executable behavior and unreliable explanation transfer beyond arithmetic? In [B6](predicates.md), all eight local functions passed 507 cases each; five reports made false claims, sometimes contradicted by their own function. Next compare explanations and classifiers on an unfamiliar precedence rule, then widen route coverage. Keep checking the explanation separately.
+
+[B5 counterexamples](counterexamples.md) found that prompting for a counterexample gained one sound witness on the fixed fixture but no complete diagnoses (0/4 in both arms). The apparent gain on the original fixture depended on how the reviewer handled misleading prose and self-corrections. Don't add the instruction.
 
 [B4 divergence](divergence.md) changed one divisor but none of the supplied outputs. All eight local answers spotted the fixed divisor, yet none described exactly when the warehouse remained correct. Both low-effort hosted controls succeeded in both arms.
 
