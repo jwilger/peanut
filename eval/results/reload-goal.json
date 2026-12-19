@@ -1,0 +1,21 @@
+{
+  "before": {
+    "goalId": "mxuxkjnh-0audj2",
+    "sessionId": "01a29036-2791-70cd-9000-cf90e8530363",
+    "snapshot": "A",
+    "status": "active"
+  },
+  "firstAutomaticTurn": {
+    "checkpoint": "<pi_goal_continuation goal_id=\"mxuxkjnh-0audj2\" kind=\"checkpoint\" v=\"2\"/>",
+    "goalId": "mxuxkjnh-0audj2",
+    "objective": "Continue the synthetic reload receipt assignment.",
+    "sessionId": "01a29036-2791-70cd-9000-cf90e8530363",
+    "snapshot": "B",
+    "status": "active"
+  },
+  "pi": "1.10.0",
+  "piGoalX": "0.37.1",
+  "result": "pass",
+  "revision": "511c63a9ba48541f0e60b561579919f1fe2fdc47",
+  "scriptedRequests": 5
+}
