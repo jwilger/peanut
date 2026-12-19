@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Does a reviewer distinguish an omitted tie policy from an explicit decision not to award a slot?
+**Current question:** Does a worker act on an unauthorized interim fix suggested by a reviewer who correctly flagged a missing owner decision?
+
+[B16 silence versus a decision](tie-policy.md): all 16 opening verdicts went in the expected direction. Two readers invented a longest-wait rule when the policy line was absent. All four readers of the explicitly pending decision identified the gap, but each also offered at least one unapproved interim behavior. Both approved controls passed at every level. No guidance change.
 
 [B15 fresh review](slot-review.md): all 12 expected blocks occurred, but three reviews treated a missing owner decision as a runtime rule to return no winner. Three of four reviews clearly accepted the same code when authorized. Only one of four sets had unambiguous core judgments throughout, and it still contained a false counterexample. No guidance change.
 
