@@ -4,3 +4,4 @@ node_modules
 .pi/goals/
 .pi/.goals-pool-snapshot.json
 .trial/
+.env
