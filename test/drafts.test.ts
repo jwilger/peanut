@@ -151,6 +151,61 @@ const end = "\x1b[F",
   home = "\x1b[H",
   page = "\x1b[6~",
   enter = "\r";
+test("project edits preserve omitted checks, pending paths and unrelated settings through approval", async (t) => {
+  const f = fixture(t);
+  mkdirSync(join(f.cwd, ".pi"));
+  const original = {
+    checks: { test: "old", lint: "lint" },
+    paths: { tests: ["spec/**"], docs: ["docs/**"] },
+    context: false,
+  };
+  writeFileSync(f.repo, JSON.stringify(original));
+  await f.command("init change just the test command");
+  assert.match(
+    await f.call("setup_project", { test: "cargo test" }),
+    /review project/,
+  );
+  await f.review("project", ["r", "y"]);
+  const saved = {
+    ...original,
+    checks: { ...original.checks, test: "cargo test" },
+  };
+  assert.deepEqual(JSON.parse(readFileSync(f.repo, "utf8")), saved);
+  await f.call("setup_project", { tests: ["new/**"] });
+  await f.review("project", ["\x1b"]);
+  await f.call("setup_project", { test: "cargo test --lib" });
+  assert.deepEqual(JSON.parse(readFileSync(f.repo, "utf8")), saved);
+  await f.review("project", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.repo, "utf8")), {
+    ...saved,
+    checks: { ...saved.checks, test: "cargo test --lib" },
+    paths: { ...saved.paths, tests: ["new/**"] },
+  });
+});
+test("partial project revisions reject empty, invalid and stale changes without writing", async (t) => {
+  const f = fixture(t);
+  await f.command("init");
+  for (const args of [
+    {},
+    { test: " " },
+    { static: "" },
+    { tests: [] },
+    { tests: ["../other"] },
+  ]) {
+    assert.match(await f.call("setup_project", args), /No change/);
+    await f.review("project", ["r", "y"]);
+    assert.ok(!existsSync(f.repo));
+  }
+  await f.call("setup_project", project);
+  mkdirSync(join(f.cwd, ".pi"));
+  writeFileSync(f.repo, "{}");
+  assert.match(
+    await f.call("setup_project", { ...project, test: "new" }),
+    /changed/i,
+  );
+  await f.review("project", ["r", "y"]);
+  assert.equal(readFileSync(f.repo, "utf8"), "{}");
+});
 test("discover effective roles and repository evidence without provider secrets, refuse untrusted projects", async (t) => {
   const f = fixture(t);
   await f.command("setup");

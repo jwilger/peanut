@@ -338,33 +338,49 @@ export function setupChat(
     name: "setup_project",
     label: "Draft project settings",
     description:
-      "Draft trusted project test and static check commands and relative test globs. Never executes or writes.",
+      "Draft only requested project changes. Omit unchanged or unavailable checks and paths; omitted fields retain pending or existing settings. Never executes or writes.",
     parameters: T.Object(
-      { test: T.String(), static: T.String(), tests: T.Array(T.String()) },
-      { additionalProperties: false },
+      {
+        test: T.Optional(T.String({ description: "Test command" })),
+        static: T.Optional(T.String({ description: "Static check command" })),
+        tests: T.Optional(
+          T.Array(T.String(), { description: "Project-relative test globs" }),
+        ),
+      },
+      { additionalProperties: false, minProperties: 1 },
     ),
     async execute(_id, args, _signal, _update, ctx) {
       return perform(
         ctx,
         () => {
           const path = join(projectDirectory(ctx), "peanut.json");
-          const { object, text } = baseline(path);
-          checkProject(object, path);
+          const disk = baseline(path);
+          const prior = session!.drafts.project?.change;
+          if (prior && (disk.text !== prior.before || path !== prior.path)) {
+            delete session!.drafts.project;
+            throw Error("Project file changed. Inspect again before revising.");
+          }
+          const updated: unknown = prior ? JSON.parse(prior.json) : disk.object;
+          checkProject(updated, path);
+          const { test, static: staticCheck, tests } = args;
           if (
-            args.tests.some(
-              (p) => isAbsolute(p) || p.split(/[\\/]/).includes(".."),
-            )
+            test === undefined &&
+            staticCheck === undefined &&
+            tests === undefined
+          )
+            throw Error("Specify a project command or test paths.");
+          if (
+            tests?.some((p) => isAbsolute(p) || p.split(/[\\/]/).includes(".."))
           )
             throw Error("Use project-relative test paths.");
-          const updated = {
-            ...object,
-            checks: { ...object.checks, test: args.test, static: args.static },
-            paths: { ...object.paths, tests: args.tests },
-          };
+          if (test !== undefined) (updated.checks ??= {}).test = test;
+          if (staticCheck !== undefined)
+            (updated.checks ??= {}).static = staticCheck;
+          if (tests !== undefined) (updated.paths ??= {}).tests = tests;
           checkProject(updated, path);
           session!.drafts.project = makeDraft(
             path,
-            text,
+            disk.text,
             updated,
             "These commands run as you during checks.",
           );

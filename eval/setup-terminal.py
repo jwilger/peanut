@@ -42,7 +42,7 @@ script = [
     (None, "No, nothing was written."),
     (
         "setup_project",
-        {"test": "cargo test --lib", "static": "cargo check", "tests": ["tests/**"]},
+        {"test": "cargo test --lib"},
     ),
     (None, "Project draft revised."),
 ]
@@ -232,7 +232,10 @@ with tempfile.TemporaryDirectory() as tmp:
         send("r")
         screen("Enter / Esc: No", "Y: Yes")
         send("y")
-        assert json.loads(project.read_text())["checks"]["test"] == "cargo test --lib"
+        assert json.loads(project.read_text()) == {
+            "checks": {"test": "cargo test --lib", "static": "cargo check"},
+            "paths": {"tests": ["tests/**"]},
+        }
         assert personal.read_bytes() == saved
         send("/peanut done", "Enter")
         assert len(turns) == len(script)
