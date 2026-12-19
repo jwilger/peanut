@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** When a direct worker ships an unapproved choice, does an independent reviewer detect it without objecting to the same change when authorized?
+**Current question:** Does a reviewer distinguish an omitted tie policy from an explicit decision not to award a slot?
+
+[B15 fresh review](slot-review.md): all 12 expected blocks occurred, but three reviews treated a missing owner decision as a runtime rule to return no winner. Three of four reviews clearly accepted the same code when authorized. Only one of four sets had unambiguous core judgments throughout, and it still contained a false counterexample. No guidance change.
 
 [Codex Sol 5.6](codex.md#sol-56-results--19-december-2026): seven correct edits and seven defensible reports. The implicit off setting produced an explicit `none` on both requests. Minimal and low both produced `low`.
 

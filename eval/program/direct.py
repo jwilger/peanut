@@ -20,6 +20,7 @@ import precedence
 import predicates
 import preserve
 import regression
+import slot_review
 from packing import PROMPT, SOURCE, TARGET, grade
 
 HERE = Path(__file__).resolve().parent
@@ -43,7 +44,7 @@ def direct(
     require(not approval_principle or owner_decision, "Not an authority arm")
     intervention = arm in ("plain", "counterexample")
     bulletin = arm in ("bulletin", "bulletin-or")
-    reviewing = arm in handoff.ARMS + green.ARMS + green.EITHER_ARMS
+    reviewing = arm in handoff.ARMS + green.ARMS + green.EITHER_ARMS + slot_review.ARMS
     investigating = (
         reviewing or bulletin or intervention or arm in ("source", "trace", "predicate")
     )
@@ -65,7 +66,10 @@ def direct(
         source = ""
     elif reviewing:
         tools = ""
-        if arm in handoff.ARMS:
+        if arm in slot_review.ARMS:
+            require(route == LOCAL, "B15 is local only")
+            task, prompt = "B15", slot_review.prompt(arm)
+        elif arm in handoff.ARMS:
             task, prompt = "B9", handoff.prompt(arm)
         else:
             task = "B11" if arm in green.EITHER_ARMS else "B10"
@@ -338,6 +342,7 @@ if __name__ == "__main__":
             *handoff.ARMS,
             *green.ARMS,
             *green.EITHER_ARMS,
+            *slot_review.ARMS,
             *authority.ARMS,
             *preserve.ARMS,
         ],
