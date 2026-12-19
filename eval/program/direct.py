@@ -1,4 +1,4 @@
-"""One direct B1 or B2 observation. Never persist RPC traffic or credentials."""
+"""One direct observation. Never persist RPC traffic or credentials."""
 
 import argparse
 import json
@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import diagnosis
 import discovery
 from packing import PROMPT, SOURCE, TARGET, grade
 
@@ -28,7 +29,12 @@ def deadline(*_):
 
 
 def direct(route, level, replicate, live, arm=None):
-    prompt = PROMPT if arm is None else discovery.prompt(arm)
+    if arm in ("source", "trace"):
+        task, tools, prompt = "B3", "read", diagnosis.prompt(arm)
+    elif arm is not None:
+        task, tools, prompt = "B2", "read,edit,write", discovery.prompt(arm)
+    else:
+        task, tools, prompt = "B1", "edit,write", PROMPT
     try:
         rows = [
             json.loads(line)
@@ -45,7 +51,7 @@ def direct(route, level, replicate, live, arm=None):
         "Not verified for pilot",
     )
     result: dict[str, Any] = {
-        "task": "B1" if arm is None else "B2",
+        "task": task,
         "route": route,
         "requested": level,
         "replicate": replicate,
@@ -90,7 +96,7 @@ def direct(route, level, replicate, live, arm=None):
             "--no-context-files",
             "--no-prompt-templates",
             "--tools",
-            "edit,write" if arm is None else "read,edit,write",
+            tools,
             "-e",
             str(HERE / "guard.ts"),
             "--model",
@@ -166,9 +172,10 @@ def direct(route, level, replicate, live, arm=None):
                             "estimate": usage.get("cost", {}).get("total") or None,
                         }
                     )
-                    result["answer"] = " ".join(
+                    answer = " ".join(
                         x["text"] for x in message["content"] if x["type"] == "text"
-                    )[:1500]
+                    ).replace(d + "/", "<fixture>/")
+                    result["answer"] = answer if task == "B3" else answer[:1500]
                     if message["stopReason"] == "error":
                         result["status"] = "provider-error"
                         break
@@ -213,7 +220,13 @@ def direct(route, level, replicate, live, arm=None):
             and path.is_file()
             and path.stat().st_size < 16384
         )
-        if result["scope"]:
+        if task == "B3":
+            result["scope"] = (
+                result["scope"]
+                and path.read_bytes() == discovery.START.encode()
+                and all(tool == "read" for tool, _ in result["tools"])
+            )
+        elif result["scope"]:
             result["source"] = path.read_text()
             evaluate = grade if arm is None else discovery.assess
             result["behavior"] = evaluate(result["source"])
@@ -225,7 +238,7 @@ if __name__ == "__main__":
     parser.add_argument("route")
     parser.add_argument("level")
     parser.add_argument("replicate", type=int)
-    parser.add_argument("--arm", choices=["inline", "discover"])
+    parser.add_argument("--arm", choices=["inline", "discover", "source", "trace"])
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
     print(json.dumps(direct(**vars(args))))
