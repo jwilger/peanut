@@ -182,8 +182,19 @@ export function register(
   const minimum = minContextFor(
     Math.max(0, ...[...roles.values()].map((r) => Buffer.byteLength(r.prompt))),
   );
-  const chat = setupChat(pi, agentDir, minimum, (ctx, role) =>
-    settings(ctx, agentDir).choose(role),
+  const chat = setupChat(
+    pi,
+    agentDir,
+    minimum,
+    (ctx, role) => settings(ctx, agentDir).choose(role),
+    (ctx) => {
+      if (!ctx.isProjectTrusted())
+        return () => {
+          throw new Error("Project context unavailable until trusted");
+        };
+      const { size } = settings(ctx, agentDir);
+      return (name) => size(roles.get(name)!);
+    },
   );
   let active:
     | {

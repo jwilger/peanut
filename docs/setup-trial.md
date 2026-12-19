@@ -23,6 +23,10 @@ Two public regressions failed on `eb2ec22`: an effort-only assignment was refuse
 
 Follow-up review caught a stale route when an omitted tier used a different session model at approval. Two red tests changed the session model before and during confirmation. Both now refuse without saving: review checks the captured implicit model and revalidates the permitted routes before showing and before saving the draft. The containment test uses an unrelated sibling sentinel as well as untrusted folders. No Windows trial was run.
 
+## Retraction and effective routing
+
+A second audit found that the returning-user workaround (pinning defaults) did not restore inheritance and that review, unlike inspection, still named the first model even when project context disqualified it. Both failed on `534ea40`. `test/drafts.test.ts` now retracts just one pending role override, verifies its absence from saved JSON and preserves the other draft and disk settings. With a 31,000-byte `AGENTS.md` and 10k/64k candidates, both the tool result and viewer show the second candidate on ordinary and risk routes. Changing the context during confirmation invalidates the write. These are deterministic regression tests; the earlier live trace remains evidence of the original limitation, not a rerun of the fix.
+
 ## Development and review
 
 Peanut's test writer observed zero session turns for both targeted commands before implementation. Other red checks covered missing draft tools, manual entry and the old approval path. The parent implemented the change. Independent Peanut review found two regressions: revisions lost pending coverage changes and inspection ignored project context size. Reproduced both at the command/tool boundary, then retained pending choices against the original baseline and reused runtime model resolution. The historical widget-specific tests were replaced with conversation, proposal, manual and terminal checks. The parent used the checkout, not an installed candidate. No actual provider settings were changed. Terminal coverage is Linux/tmux, not all terminals, fonts or pi versions.

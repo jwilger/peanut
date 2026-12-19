@@ -29,7 +29,12 @@ import { loadRoles, type Role } from "./runtime.ts";
 import { review } from "./review.ts";
 
 type Scope = "personal" | "project";
-type Draft = { change: Change; notes: string; sessionModel?: string };
+type Draft = {
+  change: Change;
+  notes: string;
+  sessionModel?: string;
+  routes?: string;
+};
 const names = ["setup_inspect", "setup_personal", "setup_project"];
 const text = (value: string) => ({
   content: [{ type: "text" as const, text: value }],
@@ -76,6 +81,7 @@ export function setupChat(
   agentDir: string,
   minimum: number,
   resolveRole: (ctx: ExtensionContext, role: Role) => Selection,
+  contextSize: (ctx: ExtensionContext) => (name: string) => number,
 ) {
   const personal = join(agentDir, "peanut.json");
   const prompt = readFileSync(
@@ -191,7 +197,7 @@ export function setupChat(
     name: "setup_personal",
     label: "Draft personal policy",
     description:
-      "Draft only requested changes. Omit unchanged chains, thinking, role fields and preferences; omitted fields keep their previous values. For first setup supply all tier chains and thinking levels. Never writes.",
+      "Draft only requested changes. Omit unchanged fields to keep them. Use inheritRoles to remove overrides, not assignments: [] or pinning defaults. For first setup supply all tier chains and thinking levels. Never writes.",
     parameters: T.Object(
       { ...proposalSchema.properties, preferences: T.Optional(preferences) },
       { additionalProperties: false },
@@ -214,6 +220,7 @@ export function setupChat(
             available(ctx),
             object,
             ctx.model && key(ctx.model),
+            contextSize(ctx),
           );
           if (!policy)
             throw Error(
@@ -221,6 +228,7 @@ export function setupChat(
             );
           const { reasons, ...mapping } = policy;
           const updated = { ...object, ...mapping };
+          if (!mapping.roles) delete updated.roles;
           if (preferences) {
             const { subscriptions, ...setup } = preferences;
             updated.setup = setup;
@@ -235,6 +243,7 @@ export function setupChat(
           session!.drafts.personal = {
             ...makeDraft(personal, text, updated, reasons.join("\n")),
             sessionModel: implicit && ctx.model ? key(ctx.model) : undefined,
+            routes: reasons.slice(1).join("\n"),
           };
           return `${reasons.join("\n")}\nDraft only. /peanut review personal`;
         },
@@ -331,8 +340,13 @@ export function setupChat(
       available(ctx),
       mapping,
       current,
+      contextSize(ctx),
     );
-    if (!proposal || (draft.sessionModel && draft.sessionModel !== current)) {
+    if (
+      !proposal ||
+      proposal.reasons.slice(1).join("\n") !== draft.routes ||
+      (draft.sessionModel && draft.sessionModel !== current)
+    ) {
       if (session?.drafts.personal === draft) delete session.drafts.personal;
       throw new Error(
         "Model routes changed. Request a fresh draft and review again.",

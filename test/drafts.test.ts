@@ -291,6 +291,50 @@ test("browse trusted nested paths and later pages but not external links or untr
   f.trust(false);
   assert.doesNotMatch(await browse(".github/workflows"), /rust.yml/);
 });
+test("retract draft-only overrides without pinning inherited roles or discarding other revisions", async (t) => {
+  const f = fixture(t);
+  await f.command("setup");
+  await f.call("setup_personal", {
+    ...policy,
+    assignments: [
+      { role: "investigator", capability: "strong" },
+      { role: "test-writer", effort: "high" },
+    ],
+  });
+  await f.call("setup_personal", {
+    message: "Return investigator to inherited needs",
+    inheritRoles: ["investigator"],
+    standard: [a, b],
+  });
+  await f.review("personal", ["r", "y"]);
+  const saved = JSON.parse(readFileSync(f.personal, "utf8"));
+  assert.deepEqual(saved.roles, {
+    implementer: { capability: "light" },
+    "test-writer": { effort: "high" },
+  });
+  assert.deepEqual(saved.capability.standard, [a, b]);
+});
+test("review shows actual context fallback for proposed ordinary and risk routes", async (t) => {
+  const f = fixture(t);
+  f.models[1].contextWindow = 64000;
+  writeFileSync(join(f.cwd, "AGENTS.md"), "x".repeat(31000));
+  await f.command("setup");
+  const response = await f.call("setup_personal", {
+    ...policy,
+    light: [a, b],
+    strong: [a, b],
+  });
+  await f.review("personal", [page, page, "\x1b"]);
+  for (const display of [response, f.frames.join("\n")]) {
+    assert.match(display, /implementer: light \(demo\/b\)/);
+    assert.match(display, /Risk reviewer: strong \(demo\/b\)/);
+  }
+  const before = readFileSync(f.personal, "utf8");
+  await f.review("personal", ["r", "y"], () =>
+    writeFileSync(join(f.cwd, "AGENTS.md"), ""),
+  );
+  assert.equal(readFileSync(f.personal, "utf8"), before);
+});
 test("existing project context can disqualify the first model for an effective assignment", async (t) => {
   const f = fixture(t);
   f.models[1].contextWindow = 64000;

@@ -3,7 +3,7 @@ import { Value } from "typebox/value";
 import { loadRoles } from "./runtime.ts";
 import { key, type CatalogModel } from "./setup.ts";
 import { supportedThinkingLevels } from "./thinking.ts";
-import type { Mapping } from "./models.ts";
+import { explain, type Mapping } from "./models.ts";
 
 const closed = { additionalProperties: false };
 const chain = T.Array(T.String(), {
@@ -31,6 +31,13 @@ export const proposalSchema = T.Object(
     low: T.Optional(level),
     medium: T.Optional(level),
     high: T.Optional(level),
+    inheritRoles: T.Optional(
+      T.Array(T.String(), {
+        uniqueItems: true,
+        description:
+          "Remove these role overrides and inherit native needs. Omission keeps existing overrides.",
+      }),
+    ),
     assignments: T.Optional(
       T.Array(
         T.Object(
@@ -58,6 +65,7 @@ export function validateProposal(
   models: CatalogModel[],
   existing: Mapping,
   current?: string,
+  contextBytes: (name: string) => number = () => 0,
 ) {
   if (!Value.Check(proposalSchema, value)) return;
   const { assignments = [], message } = value;
@@ -73,6 +81,11 @@ export function validateProposal(
   const roster = loadRoles();
   const roles = { ...existing.roles };
   const seen = new Set<string>();
+  for (const name of value.inheritRoles ?? []) {
+    if (!roster.has(name)) return;
+    delete roles[name];
+    seen.add(name);
+  }
   for (const { role, ...patch } of assignments) {
     if (!roster.has(role) || seen.has(role)) return;
     seen.add(role);
@@ -89,6 +102,23 @@ export function validateProposal(
     const ids = chainFor(tier);
     if (!ids.length || ids.some((id) => !lookup.has(id))) return;
   }
+  function selected(name: string, risk = false) {
+    const role = roster.get(name)!;
+    try {
+      const pick = explain(
+        name,
+        role.needs,
+        { capability, effort: levels, roles: risk ? {} : roles },
+        models,
+        current ?? "",
+        Buffer.byteLength(role.prompt) + contextBytes(name),
+        0,
+      );
+      return `${name}: ${pick.tier} (${pick.model}) at ${pick.thinking}`;
+    } catch (error) {
+      return `${name}: unavailable — ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
   for (const { name, needs } of roster.values()) {
     const route = { ...needs, ...roles[name] };
     const thinking = levels[route.effort] ?? route.effort;
@@ -96,9 +126,7 @@ export function validateProposal(
       if (chainFor(tier).some((id) => !lookup.get(id)?.includes(thinking)))
         return;
     }
-    reasons.push(
-      `${name}: ${route.capability} (${chainFor(route.capability)[0]}) at ${thinking}`,
-    );
+    reasons.push(selected(name));
   }
   // Risk checks use the role's native needs, bypassing personal overrides.
   for (const name of ["reviewer", "verifier"]) {
@@ -107,14 +135,12 @@ export function validateProposal(
     const chain = chainFor(needs.capability);
     const thinking = levels[needs.effort] ?? needs.effort;
     if (chain.some((id) => !lookup.get(id)?.includes(thinking))) return;
-    reasons.push(
-      `Risk ${name}: ${needs.capability} (${chain[0]}) at ${thinking}; ignores role overrides.`,
-    );
+    reasons.push(`Risk ${selected(name, true)}; ignores role overrides.`);
   }
   return {
     ...(Object.keys(capability).length ? { capability } : {}),
     ...(Object.keys(levels).length ? { effort: levels } : {}),
-    ...(Object.keys(roles).length ? { roles } : {}),
+    roles: Object.keys(roles).length ? roles : undefined,
     reasons,
   };
 }
