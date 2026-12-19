@@ -111,6 +111,7 @@ def direct(
             task == "B1"
             and route
             in (
+                "openai-codex/gpt-5.6-sol",
                 "openai-codex/gpt-6.1-sol",
                 "openai-codex/gpt-6.1-terra",
                 "openai-codex/gpt-6.2-astra",

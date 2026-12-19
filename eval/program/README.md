@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Does the Codex effort mapping still hold for a route with implicit defaults, especially at off? Keep unresolved access visible.
+**Current question:** When a direct worker ships an unapproved choice, does an independent reviewer detect it without objecting to the same change when authorized?
+
+[Codex Sol 5.6](codex.md#sol-56-results--19-december-2026): seven correct edits and seven defensible reports. The implicit off setting produced an explicit `none` on both requests. Minimal and low both produced `low`.
 
 [Codex Astra 6.2](codex.md#astra-62--before-sampling): six correct edits and six defensible reports. As on Astra 6.3, six pi settings produced five pre-send efforts. Minimal and low produced different correct implementations at the same outgoing effort.
 
@@ -51,7 +53,7 @@ Hypothesis: a product of visible names × seven UI choices overstates the experi
 | openai-codex | 11 | 72 | 6 | Codex via ChatGPT; separate limits and transport |
 | anthropic | 16 | 94 | 11 | Hold: OAuth ready, subscription billing not established |
 
-`pi auth check --provider <provider> --no-refresh --json` returned ready OAuth for the three hosted families, API-key auth locally. Installed pi `docs/subscriptions.md` lists both ChatGPT routes, not the fourth row. A configured login doesn't establish entitlement for a particular model or a quota. Keep blocked cells in the denominator of coverage, not in quality scores. No metered fallback. At census time no baseline attempts had been made. B1 replicate 1 now covers 45/363 pi cells: all levels of splash/qwen4-unbound, Sol 6.2 and Astra 6.3 on both openai and openai-codex, and Terra 6.1, Sol 6.1 and Astra 6.2 on openai-codex. The other 318 are untested (94 Anthropic on hold, 183 OpenAI, 41 Codex).
+`pi auth check --provider <provider> --no-refresh --json` returned ready OAuth for the three hosted families, API-key auth locally. Installed pi `docs/subscriptions.md` lists both ChatGPT routes, not the fourth row. A configured login doesn't establish entitlement for a particular model or a quota. Keep blocked cells in the denominator of coverage, not in quality scores. No metered fallback. At census time no baseline attempts had been made. B1 replicate 1 now covers 52/363 pi cells: all levels of splash/qwen4-unbound, Sol 6.2 and Astra 6.3 on both openai and openai-codex, and Sol 5.6, Terra 6.1, Sol 6.1 and Astra 6.2 on openai-codex. The other 311 are untested (94 Anthropic on hold, 183 OpenAI, 34 Codex).
 
 In each row `resolved` follows off/minimal/low/medium/high/xhigh/max; `mapping` follows `effective`, with null meaning no explicit override **for a supported level**. Qwen resolves to off/low/high/xhigh; requesting medium tests high. Both OpenAI Sol 6.2 and Astra 6.3 on `openai` have low through max. All eleven `openai-codex` routes map minimal and low to the same native effort: eight explicitly map both to low, three leave low implicit. See pi-ai 1.10.0 `dist/api/openai-codex-responses.js:386–391`. Preserve both UI observations but don't credit these as independent reasoning treatments. This is adapter evidence, not a captured request or proof of server computation. A distinct route with an identical model ID is not independent evidence of transfer to a new model.
 

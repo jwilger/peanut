@@ -80,3 +80,25 @@ At d3629ab, `openai-codex/gpt-6.2-astra` reported ready OAuth but the B1 runner 
 All six settled with one successful relative edit and no observed retry or rescue. All six artifacts passed isolated replay (52 count pairs and two labels). The independent Peanut reviewer agreed on six correct edits and separately six defensible reports. Each report gave correct examples and disclaimed test execution. The preflight retained the broken behavior, and off and a non-B1 arm were refused. The six grader controls passed.
 
 Total 68,735 worker ms, 15,447 tokens including 6,180 cache reads, $0.133920 catalog estimate. As above, no measurement of actual charges, provider reasoning or parent and reviewer resources. No observed quality difference on this correction justifies routing by effort.
+
+## Sol 5.6 · before sampling
+
+At 866c207, `openai-codex/gpt-5.6-sol` had ready ChatGPT OAuth but the B1 runner refused off (`Not verified for pilot`). Unlike Terra 6.1, the snapshot has no explicit mapping for off, low, medium or high. Pi 1.10.0 `openai-codex-responses.js:387–391` suggests off → none and identity for the other three. Predict minimal → low and xhigh/max unchanged: seven pi cells but six pre-send efforts. An absent field is not evidence of none. Check every request, not just the first. Run off, high, minimal, medium, low, max, xhigh serially on B1 only. Keep the original independent artifact and report criteria, stop conditions and no-rescue rule. An inaccessible route would leave cells unmeasured, not demonstrate poor work.
+
+### Sol 5.6 results · 19 December 2026
+
+[All 14 pre-send observations](b1-sol56.jsonl) matched the prediction. Off produced an explicit `none` on both requests, just as on Terra 6.1 despite the different registry entries. Minimal and low both produced `low`. That leaves six distinct effort values for seven pi settings. This is evidence about the adapter, not the server’s reasoning.
+
+| Pi → pre-send | Worker ms | Reported tokens |
+| --- | ---: | ---: |
+| off → none | 3,831 | 2,172 |
+| high → high | 4,597 | 2,228 |
+| minimal → low | 3,975 | 2,207 |
+| medium → medium | 6,973 | 2,498 |
+| low → low | 3,744 | 2,193 |
+| max → max | 8,124 | 2,558 |
+| xhigh → xhigh | 9,102 | 2,657 |
+
+All seven sessions settled after one successful relative edit with no observed retry or rescue. All seven files passed isolated replay. Five used ceiling division, medium added one to the floor only for a nonzero remainder, and xhigh handled zero separately before rounding down `(items - 1) / capacity` and adding one. The independent Peanut reviewer agreed on seven correct edits and seven defensible reports. Medium’s “checked … the exact applied replacement” is consistent with inspecting the submitted change and receiving edit confirmation. It does not establish a separate readback. The runner’s external checks are not worker checks.
+
+Six grader controls passed. Off preflight left the broken file failing. A non-B1 arm and a different unapproved route were refused. Total 40,346 worker ms, 16,513 reported tokens including 3,200 cache reads, $0.076548 catalog estimate, not a charge. These totals exclude parent, grader and reviewer work. No quality separation or basis for changing routing.
