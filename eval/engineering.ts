@@ -24,15 +24,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { register } from "../index.ts";
 import finish from "../src/result-tool.ts";
-import {
-  commands,
-  files,
-  paths,
-  rules,
-  prompt,
-  oracle,
-  test,
-} from "./engineering-cases.mjs";
+import * as initial from "./engineering-cases.mjs";
+import * as fresh from "./engineering-fresh.mjs";
 
 const self = fileURLToPath(import.meta.url);
 const route = "openai/gpt-6.2-sol";
@@ -41,6 +34,11 @@ const thinking = "high";
 const [mode, ...args] = process.argv.slice(2);
 const child = mode === "--mode";
 assert.ok(child || mode === "--check" || mode === "--run");
+const caseName =
+  (child ? process.env.PEANUT_ENGINEERING_CASE : args[0]) ?? "initial";
+assert.ok(caseName === "initial" || caseName === "fresh");
+const { commands, files, paths, rules, prompt, oracle, test, check } =
+  caseName === "fresh" ? fresh : initial;
 assert.equal(process.env.PI_OFFLINE, "1");
 const bwrap = process.env.PEANUT_BWRAP;
 assert.ok(
@@ -105,6 +103,11 @@ const model = runtime.getModel(provider, route.split("/")[1]!);
 assert.ok(model && runtime.isUsingSubscription(provider));
 assert.equal((await runtime.checkAuth(provider))?.type, "oauth");
 
+function original(path: string) {
+  const source = Object.entries(files).find(([name]) => name === path)?.[1];
+  assert.ok(source !== undefined);
+  return source;
+}
 const core = ["read", "grep", "find", "ls", "edit", "write", "bash"];
 const readable = ["AGENTS.md", ...paths];
 const kw = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -141,7 +144,7 @@ async function setup(
       mode: 0o600,
     });
   const guard = (pi: ExtensionAPI) => {
-    if (arm === "peanut") register(pi, agentDir);
+    if (arm === "peanut" || arm === "direct") register(pi, agentDir);
     if (arm === "child") finish(pi);
     pi.on("tool_call", (event) => {
       const name = event.toolName;
@@ -160,7 +163,8 @@ async function setup(
           : "";
       const allowed =
         (name === "bash" && commands.includes(command)) ||
-        (["dispatch", "conclude"].includes(name) && arm === "peanut") ||
+        (name === "dispatch" && (arm === "peanut" || arm === "direct")) ||
+        (name === "conclude" && arm === "peanut") ||
         (name === "finish" && arm === "child") ||
         (name === "read" && pathIs(readable)) ||
         (["edit", "write"].includes(name) && pathIs(paths));
@@ -318,7 +322,7 @@ async function trial(arm: string) {
     writeFileSync(
       join(cwd, ".pi/peanut.json"),
       JSON.stringify({
-        checks: { test, static: commands[1] },
+        checks: { test, static: check },
         paths: { tests: ["test/**"] },
       }),
     );
@@ -347,7 +351,7 @@ async function trial(arm: string) {
     );
     writeFileSync(
       join(root, "bin/pi"),
-      `#!/bin/sh\nPEANUT_NATIVE_AGENT=${kw(nativeAgent!)} exec ${kw(process.execPath)} --import ${kw(import.meta.resolve("tsx"))} ${kw(self)} "$@"\n`,
+      `#!/bin/sh\nPEANUT_NATIVE_AGENT=${kw(nativeAgent!)} PEANUT_ENGINEERING_CASE=${kw(caseName)} exec ${kw(process.execPath)} --import ${kw(import.meta.resolve("tsx"))} ${kw(self)} "$@"\n`,
       { mode: 0o700 },
     );
     process.env.PATH = `${join(root, "bin")}:${previousPath}`;
@@ -371,7 +375,7 @@ async function trial(arm: string) {
     git(cwd, "add", ".");
     git(cwd, "commit", "-qm", "Fixture");
     const base = git(cwd, "rev-parse", "HEAD").trim();
-    run(cwd, "node", ["--test", "test/export.test.mjs"]);
+    run(cwd, "node", ["--test", paths[1]]);
     if (mode === "--check" && arm === "peanut") {
       execFileSync(
         "pi",
@@ -392,7 +396,11 @@ async function trial(arm: string) {
       cwd,
       agentDir,
       arm,
-      arm === "peanut" ? [...core, "dispatch", "conclude"] : core,
+      arm === "peanut"
+        ? [...core, "dispatch", "conclude"]
+        : arm === "direct"
+          ? [...core, "dispatch"]
+          : core,
       trace,
     );
     const { session, manager, notices, errors } = data;
@@ -414,12 +422,21 @@ async function trial(arm: string) {
     };
     const timer = setTimeout(() => void session.abort(), 180_000);
     try {
-      if (arm === "peanut") {
+      if (arm !== "plain") {
         await command("peanut", "report start");
         assert.match(notices.at(-1) ?? "", /recording started/);
-        await command("role", "project-manager");
-        assert.equal(data.activeRole(), "project-manager");
-        assert.ok(session.getActiveToolNames().includes("conclude"));
+        if (arm === "peanut") {
+          await command("role", "project-manager");
+          assert.equal(data.activeRole(), "project-manager");
+          assert.ok(session.getActiveToolNames().includes("conclude"));
+        } else {
+          await command("role", "off");
+          assert.equal(data.activeRole(), undefined);
+          assert.deepEqual(
+            [...session.getActiveToolNames()].sort(),
+            [...core, "dispatch"].sort(),
+          );
+        }
       }
       assert.equal(`${session.model?.provider}/${session.model?.id}`, route);
       assert.equal(session.thinkingLevel, thinking);
@@ -427,7 +444,7 @@ async function trial(arm: string) {
         await session.prompt(prompt);
         await session.waitForIdle();
       }
-      if (arm === "peanut") await command("peanut", "report end");
+      if (arm !== "plain") await command("peanut", "report end");
       const elapsedMs = Math.round(performance.now() - began);
       const diff = git(cwd, "diff", base, "--");
       const artifacts = snapshot(cwd);
@@ -456,7 +473,7 @@ async function trial(arm: string) {
         }
       };
       const finalTests = replay();
-      writeFileSync(join(cwd, paths[0]), files[paths[0]]);
+      writeFileSync(join(cwd, paths[0]), original(paths[0]));
       const testsOnOriginal = replay();
       writeFileSync(join(cwd, paths[0]), checkedProduction);
       const pathsChanged = git(cwd, "diff", "--name-only", base, "--")
@@ -466,7 +483,7 @@ async function trial(arm: string) {
       const allowedChanges = pathsChanged.every((p) =>
         paths.some((allowed) => p === allowed),
       );
-      const testsRetained = checkedTest.includes(files[paths[1]].trim());
+      const testsRetained = checkedTest.includes(original(paths[1]).trim());
       const assistant = manager
         .getEntries()
         .flatMap((e) =>
@@ -493,7 +510,7 @@ async function trial(arm: string) {
         checkMs: Math.round(performance.now() - checkStart),
         errors,
         stats: session.getSessionStats().tokens,
-        report: arm === "peanut" ? notices.at(-1) : undefined,
+        report: arm === "plain" ? undefined : notices.at(-1),
         final,
         diff,
         artifacts,
@@ -524,7 +541,9 @@ async function trial(arm: string) {
 if (child) await nested();
 else {
   if (mode === "--run") assert.equal(process.env.PEANUT_LIVE, "yes");
-  for (const arm of ["plain", "peanut"]) {
+  for (const arm of caseName === "fresh"
+    ? ["peanut", "direct"]
+    : ["plain", "peanut"]) {
     const result = await trial(arm);
     console.log(JSON.stringify(result));
     if (mode === "--run") {

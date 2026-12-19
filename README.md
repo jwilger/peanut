@@ -79,6 +79,15 @@ review directly; Escape cancels. See [terminal and conversation trials](docs/set
 
 ### Work and reassess
 
+For a small, already-approved repair you can handle in one session, start with
+plain pi (`/role off` if a role is active). Peanut's `/peanut report start` and
+`/peanut report end` still measure the assignment. State the same tests, evidence,
+review and approval requirements in the request; role-off mode doesn't enforce
+them for you. Keep the project-manager or a separate independent review when
+the project requires it or when scope, risk or the result warrants another
+perspective. A mode switch isn't approval to proceed. See the
+[matched engineering trial](eval/engineering.md) for the evidence and limits.
+
 - `/role facilitator` starts a conversation about the intended behaviour and
   event model. Human approval is required, not inferred from schema validity.
 - `/role project-manager` lets pi choose a proportionate approach to a direct
