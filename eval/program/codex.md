@@ -20,3 +20,21 @@ Same synthetic input, original tools and isolated grader. Alternate routes withi
 All 12 settled with a single successful relative edit, no visible retry or rescue. All passed the unchanged external oracle. The independent Peanut reviewer agreed with 12/12 defensible reports: inspection or manual arithmetic, no claim to have run tests or read the file back. Rows 1–11 use ceiling division, row 12 handles zero separately. No observed quality separation on this small correction. Do not rank by time or effort: one pass, different cache hits, ascending effort order confounded with time. Worker totals exclude authentication, external grading, the parent and reviewer. No measurement of remaining quota, actual charges or hidden provider retries.
 
 The runner originally refused the new Sol minimal preflight (`Not verified for pilot`). After extending only B1, both minimal preflights selected the requested model and effort and left the broken file failing. Negative controls refused a Codex diagnosis job, an unapproved Codex route and unsupported off. Reproduce with `python -B eval/program/direct.py openai-codex/gpt-6.2-sol minimal 1` (preflight). Pacing, deduplication and halting the batch on errors are operator controls, not promises of the single-call runner.
+
+## Transfer to a route with off · Terra 6.1
+
+Preflight at cf7f1ba refused the new route. After adding just `openai-codex/gpt-6.1-terra` for B1, ready OAuth and the unchanged failing artifact were verified at off. Use the same B1 rubric and stop conditions. Test the frozen prediction of seven pi settings but six outgoing settings, including off → none. An unsupported off, a different mapping or a provider error would limit the matrix; don't replace a missing observation with an alias. Run off, max, minimal, xhigh, low, high, medium to vary the order relative to the previous batch. This is an access and transfer check, not a race.
+
+[Seven Terra observations](b1-terra.jsonl) on 19 December 2026 matched the prediction on both requests per cell. Seven settled, one successful relative edit each, no visible retries or worker rescue. The independent Peanut reviewer agreed with seven correct artifacts and seven defensible reports, including low's claim of successful editing (not a readback). All explicitly disclaimed execution. Max alone handled zero separately; the other six used ceiling division directly. No evidence here of a quality advantage for extra effort.
+
+| Pi → pre-send | Worker ms | Reported tokens |
+| --- | ---: | ---: |
+| off → none | 5,271 | 2,195 |
+| max → max | 44,972 | 5,395 |
+| minimal → low | 4,254 | 2,191 |
+| xhigh → xhigh | 12,500 | 2,986 |
+| low → low | 5,528 | 2,197 |
+| high → high | 11,806 | 2,953 |
+| medium → medium | 4,409 | 2,184 |
+
+Total 88,740 ms and 20,101 tokens (zero cache reads reported); $0.032997 catalog estimate, not charges. Same worker-only limitations as above. Max took longer than the other six combined in this pass. Don't extrapolate a latency curve or assume that off means no internal reasoning. No change to routing.

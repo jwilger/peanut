@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** How much of the B1 matrix is usable through ChatGPT sign-in, including routes with off? Next, test transfer of the B9 result when a green suite can miss a defect.
+**Current question:** Will the B9 result transfer when a green suite can miss a defect? Keep expanding direct coverage in bounded batches.
+
+[Codex Terra 6.1](codex.md#transfer-to-a-route-with-off--terra-61) completed all seven B1 settings, including off. All edits and reports passed. Minimal and low again had the same pre-send effort. No quality separation on this small task.
 
 [B9 fresh handoff review](handoff.md): with or without independent TAP counts, local readers got all eight final verdicts and failing input sets right. The worker's tests named the defect. Whole-answer accuracy was less reliable (4/8 blind, 5/8 with counts; two gains and a loss). No case to require extra review from this comparison.
 
@@ -31,7 +33,7 @@ Hypothesis: a product of visible names × seven UI choices overstates the experi
 | openai-codex | 11 | 72 | 6 | Codex via ChatGPT; separate limits and transport |
 | anthropic | 16 | 94 | 11 | Hold: OAuth ready, subscription billing not established |
 
-`pi auth check --provider <provider> --no-refresh --json` returned ready OAuth for the three hosted families, API-key auth locally. Installed pi `docs/subscriptions.md` lists both ChatGPT routes, not the fourth row. A configured login doesn't establish entitlement for a particular model or a quota. Keep blocked cells in the denominator of coverage, not in quality scores. No metered fallback. At census time no baseline attempts had been made. B1 replicate 1 now covers 26/363 pi cells: all levels of splash/qwen4-unbound plus Sol 6.2 and Astra 6.3 on both openai and openai-codex. The other 337 are untested (94 Anthropic on hold, 183 OpenAI, 60 Codex).
+`pi auth check --provider <provider> --no-refresh --json` returned ready OAuth for the three hosted families, API-key auth locally. Installed pi `docs/subscriptions.md` lists both ChatGPT routes, not the fourth row. A configured login doesn't establish entitlement for a particular model or a quota. Keep blocked cells in the denominator of coverage, not in quality scores. No metered fallback. At census time no baseline attempts had been made. B1 replicate 1 now covers 33/363 pi cells: all levels of splash/qwen4-unbound, Sol 6.2 and Astra 6.3 on both openai and openai-codex, and Terra 6.1 on openai-codex. The other 330 are untested (94 Anthropic on hold, 183 OpenAI, 53 Codex).
 
 In each row `resolved` follows off/minimal/low/medium/high/xhigh/max; `mapping` follows `effective`, with null meaning no explicit override **for a supported level**. Qwen resolves to off/low/high/xhigh; requesting medium tests high. Both OpenAI Sol 6.2 and Astra 6.3 on `openai` have low through max. All eleven `openai-codex` routes map minimal and low to the same native effort: eight explicitly map both to low, three leave low implicit. See pi-ai 1.10.0 `dist/api/openai-codex-responses.js:386–391`. Preserve both UI observations but don't credit these as independent reasoning treatments. This is adapter evidence, not a captured request or proof of server computation. A distinct route with an identical model ID is not independent evidence of transfer to a new model.
 

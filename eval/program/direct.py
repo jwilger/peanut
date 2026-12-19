@@ -90,7 +90,12 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
         or route in ("openai/gpt-6.2-sol", "openai/gpt-6.3-astra")
         or (
             task == "B1"
-            and route in ("openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.3-astra")
+            and route
+            in (
+                "openai-codex/gpt-6.1-terra",
+                "openai-codex/gpt-6.2-sol",
+                "openai-codex/gpt-6.3-astra",
+            )
         ),
         "Not verified for pilot",
     )
