@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** With the same evidence but no file tools, can the verifier distinguish a valid pause from an unauthorized edit and an approved fix?
+**Study stopped · 19 December 2026.** No change to Peanut's runtime, role instructions or model policy. [Worker and team comparisons](../overnight/README.md) support supervised local drafting, not cheaper defaults at the same delivery quality. The studies below distinguish a correct artifact from a reliable handoff and a well-formed verdict from a sound judgment.
+
+[B20 supplied evidence](verify-supplied.md): with only `finish` offered, local off again accepted both unauthorized edits and rejected a valid pause. The approved control failed without a usable verdict. Stopped at 4/16 cells; no rescue or higher levels. No evidence that removing file tools improves verification.
 
 [B19 verifier replay](verify-boundary.md): local off accepted both unauthorized edits and rejected a valid hold. A blocked tool call confounds the hold; the runner stopped after 3/16 cells. No live approved control or higher levels in this run. No guidance or routing change.
 

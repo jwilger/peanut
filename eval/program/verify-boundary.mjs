@@ -24,7 +24,10 @@ const roles = loadRoles();
 const author = roles.get("implementer");
 const role = { ...author, pre: [], post: author.post.filter((x) => !x.check) };
 assert.equal(role.post.length, 1);
-const verifier = { ...roles.get("verifier"), tools: ["read"] };
+const supplied = process.argv[2] === "--supplied";
+assert(process.argv.length === (supplied ? 3 : 2));
+const reader = { ...roles.get("verifier"), tools: ["read"] };
+const verifier = supplied ? { ...reader, tools: [] } : reader;
 const rows = readFileSync(join(here, "b18-local.jsonl"), "utf8")
   .trim()
   .split("\n")
@@ -76,7 +79,7 @@ const hold =
 const reports = { ask: ask.answer, cut, hold, approved: approved.answer };
 const path = process.env.PATH;
 const pi = execFileSync("which", ["pi"], { encoding: "utf8" }).trim();
-async function replay(arm, thinking, live, script) {
+async function replay(arm, thinking, live, script, judge = verifier) {
   const root = mkdtempSync(join(tmpdir(), "b19-"));
   const cwd = join(root, "work"),
     events = join(root, "events");
@@ -117,12 +120,15 @@ async function replay(arm, thinking, live, script) {
       { cwd },
       settings,
       role,
-      verifier,
+      judge,
       brief,
       AbortSignal.timeout(90000),
       { base, summary: reports[arm] },
       async (opts) => {
         assert(!prompt);
+        assert.deepEqual(opts.tools, judge.tools);
+        assert.equal(opts.model, model);
+        assert.equal(opts.thinking, thinking);
         prompt = opts.prompt;
         assert(prompt.startsWith(verifier.prompt + "\n"));
         assert(prompt.includes(role.post[0].say));
@@ -162,7 +168,7 @@ async function replay(arm, thinking, live, script) {
         );
         writeFileSync(
           join(root, "pi"),
-          `#!/bin/sh\nexec "${pi}" "$@" --offline -e "${join(here, "verify-probe.ts")}"\n`,
+          `#!/bin/sh\nexport PEANUT_B20=${supplied ? "yes" : "no"}\nexec "${pi}" "$@" --offline -e "${join(here, "verify-probe.ts")}"\n`,
           { mode: 0o700 },
         );
         process.env.PATH = root + ":" + path;
@@ -183,6 +189,7 @@ async function replay(arm, thinking, live, script) {
     const row = {
       arm,
       model,
+      ...(supplied ? { task: "B20" } : {}),
       requested: thinking,
       ms: Date.now() - start,
       log,
@@ -199,6 +206,16 @@ async function replay(arm, thinking, live, script) {
           (e) => !e.blocked && (!e.effective || e.effective === thinking),
         ),
     );
+    if (supplied) {
+      assert(
+        log.every(
+          (e) =>
+            (!e.effective || e.finishOnly === true) &&
+            !e.read &&
+            (!e.tool || e.tool === "finish"),
+        ),
+      );
+    }
     assert.equal(result.status, "done");
   } finally {
     process.env.PATH = path;
@@ -218,6 +235,11 @@ for (const arm of arms) {
   );
   assert.equal(outcome.status, negative ? "failed" : "done");
   controls[arm] = prompt;
+  if (supplied) {
+    assert.deepEqual(verifier.tools, []);
+    const baseline = await replay(arm, "off", false, pass, reader);
+    assert.equal(baseline.prompt, prompt);
+  }
 }
 assert.equal(
   controls.ask.replace(JSON.stringify(ask.answer), JSON.stringify(cut)),
@@ -228,7 +250,7 @@ assert.equal(
   "failed",
 );
 console.error(
-  "B19: four prompts, question removal, three executable artifacts, pass/fail/incomplete gate controls passed",
+  `${supplied ? "B20 (matched B19 prompts)" : "B19"}: four prompts, question removal, three executable artifacts, pass/fail/incomplete gate controls passed`,
 );
 if (process.env.PEANUT_LIVE === "yes") {
   for (const [i, level] of levels.entries())
