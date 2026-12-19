@@ -25,6 +25,7 @@ import {
 import { manual } from "./src/interview.ts";
 import { setupChat } from "./src/setup-chat.ts";
 import { review } from "./src/review.ts";
+import { assignmentAccounting } from "./src/accounting.ts";
 
 async function personalSetup(
   ctx: ExtensionCommandContext,
@@ -166,12 +167,12 @@ function agreement({
   if (purpose?.trim() && decision?.trim() && limits?.trim())
     return { purpose, decision, limits };
 }
-function clarify() {
-  return response({
+function clarify(): Outcome {
+  return {
     status: "refused",
     summary:
       "Supply purpose, decision and limits. Ask the user if the agreement is unclear.",
-  });
+  };
 }
 export function register(
   pi: ExtensionAPI,
@@ -179,6 +180,9 @@ export function register(
   executeRole = run,
 ) {
   const roles = loadRoles();
+  const accounting = assignmentAccounting();
+  pi.on("session_shutdown", () => accounting.clear());
+  pi.on("session_compact_failed", (_, ctx) => accounting.compactFailed(ctx));
   const minimum = minContextFor(
     Math.max(0, ...[...roles.values()].map((r) => Buffer.byteLength(r.prompt))),
   );
@@ -249,6 +253,12 @@ export function register(
       "setup [request] | init [project request] | review | done | manual | models | report",
     handler: async (args, ctx) => {
       if (await chat.command(args, ctx)) return;
+      const assignment = accounting.command(args.trim(), ctx);
+      if (assignment !== undefined) {
+        if (ctx.hasUI) ctx.ui.notify(assignment, "info");
+        else console.error(assignment);
+        return;
+      }
       if (args.trim().startsWith("manual")) {
         if (!ctx.hasUI)
           return console.error(
@@ -273,34 +283,33 @@ export function register(
         );
       }
       const s = settings(ctx, agentDir);
-      const text =
-        args.trim() === "report"
-          ? report(
-              existsSync(s.log)
-                ? readFileSync(s.log, "utf8")
-                    .trim()
-                    .split("\n")
-                    .filter(Boolean)
-                    .map((line) => JSON.parse(line))
-                : [],
-            )
-          : args.trim() === ""
-            ? "Peanut: /peanut setup [request] for personal or project setup in chat; init starts with project settings. review personal|project opens a draft; done exits setup. manual personal|project|sort works without AI. models explains role selection; report summarises measurements."
-            : [...roles.values()]
-                .map((r) => {
-                  try {
-                    const pick = s.choose(r);
-                    const skips = pick.skipped.length
-                      ? `; skipped ${pick.skipped
-                          .map((x) => `${x.candidate}: ${x.reason}`)
-                          .join(", ")}`
-                      : "";
-                    return `${r.name} ${pick.model} ${pick.tier}/${pick.effort} ${pick.requested ?? pick.effort}→${pick.thinking} (${pick.source}${skips}) ${Buffer.byteLength(r.prompt)} B + AGENTS.md ${s.size(r)} B`;
-                  } catch (error) {
-                    return `${r.name}: ${error}`;
-                  }
-                })
-                .join("\n");
+      const text = ["report", "report history"].includes(args.trim())
+        ? report(
+            existsSync(s.log)
+              ? readFileSync(s.log, "utf8")
+                  .trim()
+                  .split("\n")
+                  .filter(Boolean)
+                  .map((line) => JSON.parse(line))
+              : [],
+          )
+        : args.trim() === ""
+          ? "Peanut: /peanut setup [request] for personal or project setup in chat; init starts with project settings. review personal|project opens a draft; done exits setup. manual personal|project|sort works without AI. models explains role selection; report start/end bounds assignment usage; report history summarises historical measurements."
+          : [...roles.values()]
+              .map((r) => {
+                try {
+                  const pick = s.choose(r);
+                  const skips = pick.skipped.length
+                    ? `; skipped ${pick.skipped
+                        .map((x) => `${x.candidate}: ${x.reason}`)
+                        .join(", ")}`
+                    : "";
+                  return `${r.name} ${pick.model} ${pick.tier}/${pick.effort} ${pick.requested ?? pick.effort}→${pick.thinking} (${pick.source}${skips}) ${Buffer.byteLength(r.prompt)} B + AGENTS.md ${s.size(r)} B`;
+                } catch (error) {
+                  return `${r.name}: ${error}`;
+                }
+              })
+              .join("\n");
       if (ctx.hasUI) ctx.ui.notify(text, "info");
       else console.error(text);
     },
@@ -383,23 +392,31 @@ export function register(
       ctx,
     ) {
       const scope = agreement(fields);
-      if (!scope && (active || Object.keys(fields).length)) return clarify();
+      if (!scope && (active || Object.keys(fields).length))
+        return response(
+          await accounting.track(ctx, "dispatch", name, async () => clarify()),
+        );
       const brief = { objective, boundary, result, agreement: scope };
       const role = roles.get(name);
       if (!role || !names.includes(name))
         throw new Error(`Expected ${names.join(", ")}`);
-      const config = toolSettings(ctx, agentDir);
-      if (config instanceof ConfigurationError)
-        return response({ status: "refused", summary: config.message });
       return response(
-        await executeRole(
-          ctx,
-          config,
-          role,
-          roles.get("verifier")!,
-          brief,
-          signal,
-        ),
+        await accounting.track(ctx, "dispatch", name, async (record) => {
+          const config = toolSettings(ctx, agentDir);
+          if (config instanceof ConfigurationError)
+            return { status: "refused", summary: config.message };
+          return executeRole(
+            ctx,
+            config,
+            role,
+            roles.get("verifier")!,
+            brief,
+            signal,
+            undefined,
+            undefined,
+            record,
+          );
+        }),
       );
     },
   });
@@ -415,29 +432,35 @@ export function register(
       if (!active) throw new Error("No interactive role");
       const { role, base } = active;
       const scope = agreement(fields);
-      if (!scope) return clarify();
+      if (!scope)
+        return response(
+          await accounting.track(ctx, "conclude", role.name, async () =>
+            clarify(),
+          ),
+        );
       const brief = {
         agreement: scope,
         objective: scope.purpose,
         boundary: ctx.cwd,
         result: role.description,
       };
-      const config = toolSettings(ctx, agentDir);
-      if (config instanceof ConfigurationError)
-        return response({ status: "refused", summary: config.message });
       return response(
-        await executeRole(
-          ctx,
-          config,
-          role,
-          roles.get("verifier")!,
-          brief,
-          signal,
-          {
-            base,
-            summary,
-          },
-        ),
+        await accounting.track(ctx, "conclude", role.name, async (record) => {
+          const config = toolSettings(ctx, agentDir);
+          if (config instanceof ConfigurationError)
+            return { status: "refused", summary: config.message };
+          return executeRole(
+            ctx,
+            config,
+            role,
+            roles.get("verifier")!,
+            brief,
+            signal,
+            { base, summary },
+            undefined,
+            record,
+          );
+        }),
       );
     },
   });

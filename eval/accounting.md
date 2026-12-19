@@ -29,6 +29,30 @@ Use explicit idle start/end markers for one assignment, starting **before** its 
 
 Keep native pi usage as the source for genuine coordinator messages and other native overhead. Record Peanut launches by actual role/model/effort/status and include independent verifiers and retries. Carry structured numeric usage forward; prefer splits where available, and do not invent splits for total-only values. Report nested readings once, not both the tool's aggregate and its components, and do not add historical log rows. Separate unknown price from missing token readings and label costs as reported/estimated, not charges. A command must not infer an assignment boundary from undocumented model behavior or inspect historical private sessions. Unknown overhead stays unknown.
 
+### Reconciled actual pi RPC
+
+`python -B eval/accounting-pi.py` uses an ephemeral parent and real child launches
+against a scripted loopback provider. No paid or live inference. The independent
+expected subtotal is **96 tokens** (62 input, 10 cache read, 24 output), from 32
+coordinator, 40 investigator and 24 verifier tokens. Two attempts include a
+rejected verification and its accepted repair. Four separate native child
+records account for 16 tokens of unknown price; a verifier assistant response
+contributes a fifth unknown price and one missing token reading. The
+`$0.009700` priced subtotal comes from fictional fixture tariffs. The native
+parent lifetime count before the trailing unrelated turn is 134 (102 prior +
+32 coordinator); later work leaves the closed report unchanged. Historical
+calibration still reports the investigator. The fixture has no `conclude`, so
+the report doesn't claim a completed assignment.
+
+Known limits: estimates are not charges. Pi can omit usage from transport
+failures or internal successful-after-retry summarization, and extensions can
+make calls without recording usage. A reported failed compaction or interrupted
+child turn flags a gap, not a token estimate. This is an explicitly scoped,
+in-memory report, not a persistent ledger, branch filter or retrospective
+estimate. Child routes shown are requests, with alternate assistant response
+routes labeled when pi supplies them; tool and summary usage need not be from
+that route.
+
 ## Frozen adaptation comparison (before live sampling)
 
 **Hypothesis:** A short project-manager instruction about stable repeated checks will lead to grouping work before a person points it out, without turning materially different cases into a blanket decision. Candidate adds that instruction only; no new tool, model, required workflow, budget or policy. Test instruction delivery deterministically and independently inspect the coordinator's actions, not its retrospective self-description.

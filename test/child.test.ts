@@ -65,6 +65,53 @@ test("runs isolated pi with only requested tools and preserves verifier lines an
   assert.ok(history.some((line) => line.includes("read item")));
 });
 
+test("observes finalized nested and compaction usage once for assignment accounting", async (t) => {
+  const options = fixture(
+    t,
+    `
+    const usage = n => ({input:n,cacheRead:2,cacheWrite:0,output:1,totalTokens:n+3,cost:{total:0.25}})
+    const tool = {role:'toolResult',toolName:'look',content:[],usage:usage(10)}
+    assistant('toolUse');
+    emit({type:'message_update',message:tool});
+    emit({type:'tool_execution_end',toolName:'look',result:{usage:tool.usage},isError:false});
+    emit({type:'message_end',message:tool});
+    emit({type:'entry_appended',entry:{type:'usage',usage:usage(20)}});
+    emit({type:'entry_appended',entry:{type:'compaction',usage:usage(30)}});
+    emit({type:'compaction_end',result:{usage:usage(30)}});
+    emit({type:'message_end',message:{role:'assistant',stopReason:'toolUse'}});
+    finish(${JSON.stringify(done)});`,
+  );
+  const seen: (number | undefined)[] = [];
+  const tracked: Parameters<typeof child>[0] & {
+    measure: (reading?: { totalTokens?: number }) => void;
+  } = {
+    ...options,
+    measure: (reading) => seen.push(reading?.totalTokens),
+  };
+  const result = await child(tracked);
+  assert.deepEqual(seen, [10, 13, 23, 33, undefined]);
+  assert.equal(result.tokens, 10, "historical assistant subtotal is unchanged");
+});
+
+test("marks unreported summarization retries and an interrupted assistant turn", async (t) => {
+  const options = fixture(
+    t,
+    `
+    emit({type:'summarization_retry_scheduled'});
+    emit({type:'message_end',message:{role:'assistant',provider:'vendor',model:'substitute',stopReason:'toolUse',usage:{totalTokens:10}}});
+    emit({type:'message_start',message:{role:'assistant'}});
+    process.exitCode = 143;
+  `,
+  );
+  const seen: unknown[] = [];
+  const result = await child({
+    ...options,
+    measure: (...values) => seen.push(values),
+  });
+  assert.equal(result.status, "failed");
+  assert.deepEqual(seen, [[], [{ totalTokens: 10 }, "vendor/substitute"], []]);
+});
+
 test("marks usage incomplete for a done finish-only stream", async (t) => {
   const options = fixture(t, `finish(${JSON.stringify(done)})`);
   assert.deepEqual(await child(options), {

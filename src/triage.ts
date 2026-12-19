@@ -92,6 +92,10 @@ export async function triage(
   ctx: ExtensionContext,
   classifier: string | undefined,
   state: Record<string, unknown>,
+  observe?: (
+    usage: import("./accounting.ts").Reading | undefined,
+    status: string,
+  ) => void,
 ): Promise<Judgment> {
   const uncertain = {
     incomplete: false,
@@ -119,6 +123,7 @@ export async function triage(
       },
       { signal: ctx.signal },
     );
+    observe?.(result.usage, result.stopReason);
     const usage = {
       cost: result.usage?.cost?.total ?? 0,
       tokens: result.usage?.totalTokens ?? 0,
@@ -156,6 +161,7 @@ export async function triage(
       ...measured,
     };
   } catch {
+    observe?.(undefined, "error");
     return { ...uncertain, usageIncomplete: true };
   }
 }

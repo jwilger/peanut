@@ -4,6 +4,7 @@ import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { Static } from "typebox";
 import { Value } from "typebox/value";
 import { finishResult } from "./result-tool.ts";
+import type { ObserveUsage } from "./accounting.ts";
 
 type Options = {
   cwd: string;
@@ -14,6 +15,7 @@ type Options = {
   prompt: string;
   signal?: AbortSignal;
   observe?: (entry: string) => void;
+  measure?: ObserveUsage;
 };
 type Finish = Static<typeof finishResult>;
 type Result = {
@@ -68,12 +70,14 @@ export async function child(options: Options): Promise<Result> {
   let result: Finish | undefined;
   let failure: string | undefined;
   let assistantError: string | undefined;
+  let turnOpen = false;
   function consume(line: string) {
     if (!line.trim()) return;
     try {
       const event: JsonAgentSessionEvent = JSON.parse(line);
       if (event.type === "message_end" && event.message.role === "toolResult") {
         const message = event.message;
+        if (message.usage) options.measure?.(message.usage);
         options.observe?.(
           `${message.toolName}: ${message.content
             .map((c) => (c.type === "text" ? c.text : ""))
@@ -81,8 +85,21 @@ export async function child(options: Options): Promise<Result> {
             .slice(-1500)}`,
         );
       }
+      if (event.type === "message_start" && event.message.role === "assistant")
+        turnOpen = true;
       if (event.type === "message_end" && event.message.role === "assistant") {
-        const { usage: turn, stopReason, errorMessage } = event.message;
+        turnOpen = false;
+        const {
+          usage: turn,
+          stopReason,
+          errorMessage,
+          provider,
+          model,
+        } = event.message;
+        options.measure?.(
+          turn,
+          provider && model ? `${provider}/${model}` : undefined,
+        );
         // A turn reading that is missing, nonfinite or nonpositive is not a
         // measured usage, even when other turns report positive readings.
         // Only valid readings join the subtotal; invalid ones are flagged.
@@ -106,6 +123,17 @@ export async function child(options: Options): Promise<Result> {
           : undefined;
       }
       if (
+        event.type === "entry_appended" &&
+        (event.entry.type === "usage" || event.entry.type === "branch_summary")
+      )
+        options.measure?.(event.entry.usage);
+      if (event.type === "summarization_retry_scheduled") options.measure?.();
+      if (
+        event.type === "compaction_end" &&
+        (event.result || event.errorMessage || event.aborted)
+      )
+        options.measure?.(event.result?.usage);
+      if (
         event.type === "tool_execution_end" &&
         event.toolName === "finish" &&
         event.isError === false
@@ -121,6 +149,7 @@ export async function child(options: Options): Promise<Result> {
       // An unreadable line may hide usage readings, even after positive ones.
       failure ??= "Invalid pi JSON stream";
       usageIncomplete = true;
+      options.measure?.();
     }
   }
 
@@ -174,6 +203,8 @@ export async function child(options: Options): Promise<Result> {
       clearTimeout(forceKill);
       signal?.removeEventListener("abort", abort);
       consume(pending);
+      if (turnOpen || killedBy || code === null || (forceKill && failure))
+        options.measure?.();
       if (failure) return resolve(failed(failure));
       if (code !== 0)
         return resolve(

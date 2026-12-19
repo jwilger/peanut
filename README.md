@@ -204,6 +204,16 @@ project check commands and agents with shell access run as you. Use trusted
 repositories only. External delivery requires explicit authorization by policy;
 there is no OS-level network or Git restriction.
 
+To measure one whole assignment, run `/peanut report start` before preparation
+and `/peanut report end` after the last turn settles. Keep unrelated work outside
+those markers. `/peanut report` displays the closed report until the next
+assignment or session switch; `/peanut report history` retains the historical
+model-calibration view. The assignment report includes wall time (including
+pauses), coordinator and nested role usage, observed verification outcomes and
+known gaps. It reports estimates and recorded usage, not actual charges or
+unobserved retries. If there is no assignment report, `/peanut report` shows
+historical calibration as before.
+
 `peanut.jsonl` in the agent directory contains measurement rows, not prompts or a
 workflow ledger. Delete it to start a fresh comparison. Cost per success includes
 failed dispatches, retries, triage, review and verification attributed to the

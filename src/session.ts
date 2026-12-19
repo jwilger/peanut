@@ -17,6 +17,7 @@ import {
   type Role,
 } from "./runtime.ts";
 import { triage, classifierModel } from "./triage.ts";
+import { Meter, type RecordAttempt } from "./accounting.ts";
 
 type Baseline = Awaited<ReturnType<typeof snapshot>>;
 type Interactive = { base: Baseline; summary: string };
@@ -194,6 +195,7 @@ export async function run(
   signal?: AbortSignal,
   interactive?: Interactive,
   spawn: typeof child = child,
+  measure?: RecordAttempt,
 ): Promise<Outcome> {
   const start = Date.now();
   const { cwd } = ctx;
@@ -258,6 +260,7 @@ export async function run(
     );
     if (agent === role && row.attempts === 1) Object.assign(row, pick);
     row.checks.push(`${agent.name} ${pick.model} ${pick.thinking}`);
+    const meter = measure && new Meter();
     const result = await spawn({
       cwd,
       ...pick,
@@ -265,14 +268,41 @@ export async function run(
       context: s.context(agent),
       signal,
       observe: options.observe,
+      measure: meter?.observe,
       prompt: `${agent.prompt}\n${task}`,
     });
+    if (meter) {
+      if (!meter.count) meter.observe();
+      measure?.({
+        role: agent.name,
+        model: pick.model,
+        thinking: pick.thinking,
+        status: result.status,
+        usage: meter,
+      });
+    }
     cover(pick.model, result);
     if (unmeasured(result)) row.usageIncomplete = true;
     return record(result);
   };
   const judge: Judge = async (state) => {
-    const answer = await triage(ctx, s.mapping.classifier, state);
+    const classifier = s.mapping.classifier;
+    const answer = await triage(
+      ctx,
+      classifier,
+      state,
+      measure &&
+        ((reading, status) => {
+          const meter = new Meter();
+          meter.observe(reading);
+          measure({
+            role: "classifier",
+            model: classifier!,
+            status,
+            usage: meter,
+          });
+        }),
+    );
     // Only a classifier that resolved and ran counts as an actual call.
     if (classifierModel(ctx, s.mapping.classifier)) {
       cover(s.mapping.classifier, answer);
@@ -330,6 +360,10 @@ export async function run(
         judge,
       });
       row.checks.push(result ? "verifier rejected" : "verifier accepted");
+      let verification: "accepted" | "rejected" | "unavailable" = "accepted";
+      if (result)
+        verification = typeof result === "string" ? "rejected" : "unavailable";
+      measure?.({ verification });
       return result;
     };
     if (interactive) {
