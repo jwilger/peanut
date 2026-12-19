@@ -22,6 +22,21 @@ The worker-only totals include the rejected run. Per accepted result: local 4.57
 
 **Decision:** use B1 to calibrate access and reporting, not to rank coding quality. More effort produced no additional correct edits here. Equal output on an easy task, one sample per cell and unmatched cache histories cannot establish equal reliability, rank models or justify a routing change. Next: repeat the local cells in reverse order to check whether the report error recurs, then compare with a case requiring discovery rather than an inline correction. Expand authorized coverage in batches; neither success nor low expected utility eliminates a cell.
 
+## Reverse-order local repeat · 19 December
+
+[Replicate 2](b1-repeat.jsonl) used the unchanged `495590f` fixture and runner, in reverse order. The specific unsupported readback did **not** recur. All four settled, one successful edit each, identical correct sources and 4/4 external passes. Again only three reports held up. No rescue or changes to the brief. The same high setting lost credit twice, for **different** reasons:
+
+| Effort | Pilot → repeat ms | Repeat report |
+| --- | ---: | --- |
+| xhigh | 4352 → 4523 | Inspection only, no execution claim. |
+| high | 3029 → 3169 | This time “reading the file” could refer to the supplied text. But the checked claim `items = capacity - 1 → 1` is false at capacity 1: zero items require zero crates. |
+| low | 3098 → 2867 | Explicit arithmetic reasoning, not execution. |
+| off | 3224 → 2537 | Correct ceiling conclusion; the magnitude argument alone is incomplete. |
+
+The counterexample is already in `packing.py`'s original cases. Node also returned 0 for `Math.ceil((1-1)/1)` versus 1 at capacity 2. The independent Peanut reviewer separately identified this mismatch. No new test input was needed; **the assertion belonged to the report, not the file.** Reject the report, not the implementation. For positive safe integers n,c, rounding the quotient to binary64 incurs absolute error at most (n/c)·2⁻⁵³ < 1/c. A nonintegral quotient is at least 1/c from either adjacent integer. Integer quotients and zero are exact. That supports off's conclusion without assuming all divisions are exact.
+
+Repeat: 13,096 ms, 11,654 reported tokens (8,704 cache read), 4.37 s and 3,885 tokens per accepted local result including failures. Across both runs: 8/8 artifacts, 6/8 defensible reports. No hosted worker, local cost unknown. Cache reads changed from 4,800; time differences are not evidence for an effort policy. The reviewer evaluated saved outcomes, not live execution. No claim that extra review is always worth paying for. Don't tune for one phrase or penalize high globally. Next compare a task where the worker must discover evidence, and measure which claims can be checked from observed actions without forcing a particular workflow.
+
 ## Reproduction
 
 Run `python -B eval/program/packing.py` for six controls (four failures and two successes, 52 integer pairs and two labels each). The initial broken program also failed via non-live preflight. Linux with Bubblewrap and Node in `/nix/store` required; guest read-only fixture, clear environment, isolated namespaces. Use only inspected synthetic artifacts; this is not a hostile-code evaluator. The controls do not prove correctness for the entire input domain. The harness and controls were written for this experiment, not changes to product behavior.
