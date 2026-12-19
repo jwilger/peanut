@@ -1,0 +1,36 @@
+# Peanut research notebook
+
+**Current question:** Which combinations can actually run a direct engineering task, and which apparently different effort levels are the same in pi? Do not infer access, billing or reasoning from a model name. No routing change. Baseline [743d7b5](https://github.com/jwilger/peanut/actions/runs/50460422749) passed private main CI. [Prior evidence](../overnight/README.md): high effort only, verified local-first 5/7 vs current 6/7 vs Sol 7/7, one shared local success across the two sets of four successful reviews. That does not compare Peanut with working directly.
+
+## A1 · Inventory before inference
+
+Hypothesis: a product of visible names × seven UI choices overstates the experimental population. Alternative: all choices are distinct, or additional distinctions only become visible on the wire. Compare the live pi registry with the CLI listing, pi's supported levels and its resolution of all seven requests. Include non-reasoning models at off. Treat a provider/model and **effective pi level** as the unit; retain different provider routes, record aliases and never count clamped requests twice. Check for malformed entries, repeated IDs, non-idempotent resolution, sparse levels and unexpected collisions. Separate transport mappings, successful requests and actual inference; catalog discovery establishes only the first layer. Fail closed on billing. No calls to infer availability solely from a listing.
+
+### Snapshot · pi 1.10.0, 18 December 2026
+
+[73 provider/model routes](catalog.jsonl) (62 distinct ID strings) matched `pi --list-models` exactly. This is **not** 73 verified coding models. Of 511 possible requests, 148 clamp to another choice, leaving 363 pi cells. Forty-two routes support off; six have no other level. Fourteen different resolution patterns. No inference in this census.
+
+| Route family | Routes | Pi cells | Off supported | Disposition before live work |
+| --- | ---: | ---: | ---: | --- |
+| splash | 1 | 4 | 1 | Previously confirmed local Qwen; serial only |
+| openai | 45 | 193 | 24 | ChatGPT sign-in; recheck exact route, no API key fallback |
+| openai-codex | 11 | 72 | 6 | Codex via ChatGPT; separate limits and transport |
+| anthropic | 16 | 94 | 11 | Hold: OAuth ready, subscription billing not established |
+
+`pi auth check --provider <provider> --no-refresh --json` returned ready OAuth for the three hosted families, API-key auth locally. Installed pi `docs/subscriptions.md` lists both ChatGPT routes, not the fourth row. A configured login doesn't establish entitlement for a particular model or a quota. Keep blocked cells in the denominator of coverage, not in quality scores. No metered fallback. No baseline attempts yet.
+
+In each row `resolved` follows off/minimal/low/medium/high/xhigh/max; `mapping` follows `effective`, with null meaning no explicit override **for a supported level**. Qwen resolves to off/low/high/xhigh; requesting medium tests high. Both OpenAI Sol 6.2 and Astra 6.3 on `openai` have low through max. All eleven `openai-codex` routes map minimal and low to the same native effort: eight explicitly map both to low, three leave low implicit. See pi-ai 1.10.0 `dist/api/openai-codex-responses.js:386–391`. Preserve both UI observations but don't credit these as independent reasoning treatments. This is adapter evidence, not a captured request or proof of server computation. A distinct route with an identical model ID is not independent evidence of transfer to a new model.
+
+Reproduce from the checkout (compare before replacing any snapshot):
+
+```sh
+pi --offline --no-extensions --no-mcp --no-skills --no-session --no-context-files -e ./eval/program/inventory.ts -p /peanut-inventory 2>&1 | jq -ce '.rows[]'
+```
+
+## Priorities and resumption
+
+1. Inventory all routes. Keep unconfirmed access visible and unrun. Recheck identity and billing before each live job. Use only known local or confirmed subscription routes, one local job at a time. Stop a route on unexpected cost, capacity or confidentiality risk.
+2. Freeze direct-work problems, negative and alternative controls and held-out families. Start with a small mechanical correction, regression test and bounded implementation. Extend to diagnosis, shared invariants, design, outcome review, missing authority and complete increments. Run all eligible effective cells on matched inputs; repeat for variance. Checkpoint by problem, revision, arm, route, level and replicate. Missing or interrupted observations are not wins. No overlapping jobs.
+3. Contrast vanilla pi with knowledge, direct roles, actual project manager and selected same/mixed teams. Include coordinator time, repeated context, all verification and failed work. Match evidence and permissions; don't coach the manager toward a particular strategy. Test whether cheap exercises predict discovery. No effectiveness claim before direct controls.
+4. Diagnose missing finish using sanitized event counts, tool availability, stop and exit states, then vary scope, evidence, effort, worker and recovery separately. No automatic success. Compare stronger decomposition with its preparation cost; challenge defect-family principles against shorter or absent guidance and fresh cases. Prefer deleting unnecessary machinery to installing new rules.
+5. Choose the next decision from failures and disagreements. Record negative findings and open questions. Accept no savings that compromise the outcome or human authority. Review against [product](../../PRODUCT.md), [architecture](../../ARCHITECTURE.md), [roadmap](../../ROADMAP.md) and [evaluation design](../../docs/research/judgment-evaluation-design.md). Keep this a research note, not workflow state.
