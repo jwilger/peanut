@@ -22,25 +22,34 @@ export default function live(pi: ExtensionAPI) {
       assert.equal(auth.status, "ready");
       const session = ctx.modelRegistry.find("openai", "gpt-6.2-sol");
       assert.ok(session);
-      for (const [order, best] of [
-        ["ab", "a"],
-        ["ba", "a"],
-        ["ab", "b"],
-        ["ab", "a"],
-        ["ab", ""],
-      ]) {
-        const models = order
-          .split("")
-          .map((id) => ({
-            id,
-            provider: "fixture",
-            contextWindow: 64000,
-            reasoning: true,
-            cost: { input: 1 },
-          }));
-        const evidence = best
-          ? `Paired trials on each listed job, same checks, at low, medium and high: fixture/${best} verified 10/10, no retries, 20 seconds and $0.02 total per verified result including independent review. The other verified 4/10 with retries, 90s and $0.09 per verified. Both eligible. Prefer reliable completion on each job. No other evidence or preferences.`
-          : "No comparable outcomes. Both unfamiliar. Do not guess; abstain without evidence.";
+      const contrast = process.env.PEANUT_CONTRAST === "yes";
+      for (const [order, best] of contrast
+        ? [
+            ["ab", "a"],
+            ["ab", "b"],
+            ["ab", ""],
+          ]
+        : [
+            ["ab", "a"],
+            ["ba", "a"],
+            ["ab", "b"],
+            ["ab", "a"],
+            ["ab", ""],
+          ]) {
+        const models = order.split("").map((id) => ({
+          id,
+          provider: "fixture",
+          contextWindow: 64000,
+          reasoning: true,
+          cost: { input: 1 },
+        }));
+        const evidence = contrast
+          ? best
+            ? `Paired outcomes at low, medium and high. For implementation fixture/${best} verifies 10/10 at 20s and $0.02 per verified outcome, the other 3/10 at 100s and $0.10. For reviewer and verifier the results reverse exactly. Includes retries and verification. For remaining roles both verify 9/10 at 30s and $0.03. Prefer reliable completion by role.`
+            : "Unfamiliar candidates. No comparable outcomes or further information available."
+          : best
+            ? `Paired trials on each listed job, same checks, at low, medium and high: fixture/${best} verified 10/10, no retries, 20 seconds and $0.02 total per verified result including independent review. The other verified 4/10 with retries, 90s and $0.09 per verified. Both eligible. Prefer reliable completion on each job. No other evidence or preferences.`
+            : "No comparable outcomes. Both unfamiliar. Do not guess; abstain without evidence.";
         const calls: unknown[] = [];
         let notice = "";
         const start = Date.now();

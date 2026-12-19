@@ -88,6 +88,17 @@ export function validateProposal(
       `${name}: ${route.capability} (${capability[route.capability][0]}) at ${thinking}`,
     );
   }
+  // Risk checks use the role's native needs, bypassing personal overrides.
+  for (const name of ["reviewer", "verifier"]) {
+    const needs = roster.get(name)?.needs;
+    if (!needs) return;
+    const chain = capability[needs.capability];
+    const thinking = levels[needs.effort];
+    if (chain.some((id) => !lookup.get(id)?.includes(thinking))) return;
+    reasons.push(
+      `Risk ${name}: ${needs.capability} (${chain[0]}) at ${thinking}; ignores role overrides.`,
+    );
+  }
   return {
     capability,
     effort: levels,

@@ -199,20 +199,27 @@ export function register(
     "bash",
     "dispatch",
   ]);
-  let hidden: string[] = [];
+  pi.on("tool_call", ({ toolName }) => {
+    if (
+      active &&
+      managed.has(toolName) &&
+      !active.role.tools.includes(toolName)
+    )
+      return {
+        block: true,
+        reason: `${active.role.name} cannot use ${toolName}. Switch roles or use /role off between turns.`,
+      };
+  });
   let addedConclude = false;
   function applyTools(role?: Role) {
-    const tools = new Set([...pi.getActiveTools(), ...hidden]);
-    if (addedConclude) tools.delete("conclude");
-    hidden = role
-      ? [...tools].filter(
-          (name) => managed.has(name) && !role.tools.includes(name),
-        )
-      : [];
-    for (const name of hidden) tools.delete(name);
-    addedConclude = !!role && !tools.has("conclude");
-    if (role) tools.add("conclude");
-    pi.setActiveTools([...tools]);
+    const tools = new Set(pi.getActiveTools());
+    if (role && !active && !tools.has("conclude")) {
+      addedConclude = true;
+      pi.setActiveTools([...tools, "conclude"]);
+    } else if (!role && addedConclude) {
+      addedConclude = false;
+      if (tools.delete("conclude")) pi.setActiveTools([...tools]);
+    }
   }
   pi.registerCommand("peanut", {
     description:
@@ -311,9 +318,9 @@ export function register(
           "info",
         );
       original ??= before;
+      applyTools(role);
       active = { role, base };
       pi.setThinkingLevel(pick.thinking);
-      applyTools(role);
       ctx.ui.setStatus("peanut", role.name);
     },
   });

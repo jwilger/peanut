@@ -124,18 +124,27 @@ test("interactive roles preserve live session tools without activating excluded 
   const expectTools = (...expected: string[]) =>
     assert.deepEqual([...f.tools].sort(), expected.sort());
   await role.handler("facilitator", ctx);
-  expectTools("read", "compress", "calendar", "dispatch", "conclude");
+  expectTools("read", "bash", "compress", "calendar", "dispatch", "conclude");
+  const blocked = (toolName: string) =>
+    f.events.get("tool_call")?.({ toolName });
+  assert.equal((blocked("bash") as { block: boolean })?.block, true);
+  assert.equal(blocked("calendar"), undefined);
+  f.tools = f.tools.filter((n) => n !== "bash" && n !== "conclude");
+  f.tools.push("bash");
+  assert.equal((blocked("bash") as { block: boolean })?.block, true);
   f.tools = f.tools.filter((n) => n !== "calendar");
   f.tools.push("lookup");
   await role.handler("project-manager", ctx);
-  expectTools("read", "bash", "compress", "lookup", "dispatch", "conclude");
+  expectTools("read", "bash", "compress", "lookup", "dispatch");
+  assert.equal(blocked("bash"), undefined);
   f.tools = f.tools.filter((n) => n !== "bash");
   await role.handler("facilitator", ctx);
   await role.handler("off", ctx);
   expectTools("read", "compress", "lookup", "dispatch");
   f.tools = ["read", "bash"];
   await role.handler("facilitator", ctx);
-  expectTools("read", "conclude");
+  expectTools("read", "bash", "conclude");
+  f.tools = ["read"];
   await role.handler("off", ctx);
-  expectTools("read", "bash");
+  expectTools("read");
 });

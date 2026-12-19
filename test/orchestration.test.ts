@@ -83,6 +83,7 @@ test("both engineer and independent judge get project direction and scoped learn
   assert.equal(observed.length, 2);
   for (const context of observed) {
     assert.match(context, /ARCHITECTURE\.md/);
+    assert.match(context, /obsolete/i);
     assert.match(context, /migration/i);
     assert.match(context, /correction.*(authority|permission)/i);
   }

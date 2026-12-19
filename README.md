@@ -88,13 +88,13 @@ model must be available to a fresh child pi without other extensions.
   without pushing_. A role change applies to subsequent messages; give the
   objective **after** switching. `conclude` checks its result.
 - Interactive roles keep active extension tools (including bili) and restrict
-  core tools and `dispatch` to the intersection of session and role. Only
-  `conclude` is added. Extras are not permission to bypass role limits.
+  core tools and `dispatch` at execution time. Forbidden tools remain visible,
+  but pi rejects their calls even after another extension reactivates them.
+  Only `conclude` is added on entry; disabling it prevents verification until
+  restored. Extras are not permission to bypass role limits.
   Dispatched children still get only their own tools and `finish`.
 - `/role off` restores the prior model and effort and undoes Peanut's tool
-  changes without resetting unrelated tools. Pi cannot distinguish disabling
-  an already hidden tool from leaving it hidden. Switch off before changing
-  such restrictions. Re-enter roles after reload. If another extension resets
+  changes without resetting unrelated tools. Re-enter roles after reload. If another extension resets
   tools, check the active list with the role off and reload the intended
   extensions. Peanut does not control compaction; for bili 0.1.219, manual
   `/compact` is outside its automatic cancellation hook.

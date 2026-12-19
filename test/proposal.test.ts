@@ -192,6 +192,8 @@ for (const scenario of [
     assert.ok(preview.endsWith(text));
     assert.match(requests.at(-1)!, /escalation keeps the same effort/i);
     assert.match(preview, /escalation keeps the same effort/i);
+    assert.match(preview, /risk reviewer: strong \(fixture\/b\) at high/i);
+    assert.match(preview, /risk verifier: strong \(fixture\/b\) at high/i);
     assert.equal(saved.classifier, initial.classifier);
     assert.deepEqual(saved.roles.implementer, initial.roles.implementer);
     assert.equal(saved.roles.investigator.effort, "medium");
