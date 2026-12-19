@@ -113,6 +113,7 @@ def direct(
             in (
                 "openai-codex/gpt-6.1-sol",
                 "openai-codex/gpt-6.1-terra",
+                "openai-codex/gpt-6.2-astra",
                 "openai-codex/gpt-6.2-sol",
                 "openai-codex/gpt-6.3-astra",
             )

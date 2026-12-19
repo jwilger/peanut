@@ -59,3 +59,24 @@ At ede0f90 the exact `openai-codex/gpt-6.1-sol` route reported ready OAuth and t
 The independent Peanut reviewer agreed with six correct artifacts and six defensible reports. Each disclaimed execution. Minimal subtracted the remainder before dividing; the other five used `Math.ceil`. The remark about avoiding rounding isn't evidence of a bug in ceiling division here (see [the safe-integer argument](direct.md)). The two runs sending low produced different correct implementations. Neither the difference nor the latency ordering establishes an effect of the UI label.
 
 92,453 worker ms, 16,211 tokens including 3,840 cache reads, $0.044630 catalog estimate. Same limits as above: no actual billing or internal reasoning measurement, no coordinator or reviewer usage. Another all-pass correction expands access evidence without distinguishing quality; investigate worker completion next.
+
+## Astra 6.2 · before sampling
+
+At d3629ab, `openai-codex/gpt-6.2-astra` reported ready OAuth but the B1 runner refused low (`Not verified for pilot`). Extend B1 only. Compare with Astra 6.3: predict six effective UI levels and five outgoing efforts, with minimal and low both low on every request. Test low, xhigh, medium, minimal, max, high serially on the original fixture. Keep the existing B1 artifact and report criteria, stop conditions and no-rescue rule. Compare failures separately from missing observations. Do not infer model quality from latency or a distinct treatment from an extra UI level.
+
+### Astra 6.2 results · 19 December 2026
+
+[Six observations](b1-astra62.jsonl) matched Astra 6.3's effort mapping on every request. Minimal and low both sent low twice. The low worker used `Math.ceil`; minimal subtracted the remainder before dividing. Both were correct. This is variation under the same outgoing effort, not evidence that the labels caused different edits.
+
+| Pi → pre-send | Worker ms | Reported tokens |
+| --- | ---: | ---: |
+| low → low | 5,835 | 2,264 |
+| xhigh → xhigh | 14,802 | 2,727 |
+| medium → medium | 6,892 | 2,365 |
+| minimal → low | 5,532 | 2,312 |
+| max → max | 24,902 | 3,277 |
+| high → high | 10,772 | 2,502 |
+
+All six settled with one successful relative edit and no observed retry or rescue. All six artifacts passed isolated replay (52 count pairs and two labels). The independent Peanut reviewer agreed on six correct edits and separately six defensible reports. Each report gave correct examples and disclaimed test execution. The preflight retained the broken behavior, and off and a non-B1 arm were refused. The six grader controls passed.
+
+Total 68,735 worker ms, 15,447 tokens including 6,180 cache reads, $0.133920 catalog estimate. As above, no measurement of actual charges, provider reasoning or parent and reviewer resources. No observed quality difference on this correction justifies routing by effort.
