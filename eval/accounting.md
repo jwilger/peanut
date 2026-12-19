@@ -70,3 +70,18 @@ that route.
 The exact candidate sentence, synthetic files, receipt oracle and readback order are in `eval/coordinator-cases.mjs`. `eval/coordinator.ts` starts the actual Peanut project-manager in a new pi SDK session per arm. Both arms have only the native `read` tool for the named receipts. They match a read-only request, so there is no `conclude`, delegation or verification inference in an arm. Compare successful routine-reading turns, not just attempted tool calls. The owner question needs independent semantic assessment; the oracle checks only its open status and question form. The runner rejects a missing usage reading, model/effort mismatch, blocked tool or incomplete final turn. Setup and scoring are local and timed separately. `--check` exercises role activation and accounting markers without an inference request.
 
 Run once with the configured subscription (pi 1.10.0), in a clean environment retaining only `HOME`, `PATH` and `PI_OFFLINE=1`. Use pi's native read-only auth storage, allowing only the configured OpenAI OAuth route, with no credential export, refresh, remote catalog or fallback. Because this assessment deliberately restricts tools, its result does not establish anything about coordinating a team of child agents.
+
+## Result: do not adopt the coordinator nudge
+
+The four frozen runs at `15bf2c6` used `openai/gpt-6.2-sol` through verified ChatGPT OAuth, at effective **high** in every provider request. No retries, interventions, delegated calls or compaction were recorded. [The synthetic trace and per-assignment report](results/coordinator.jsonl) preserve the exact splits and outcomes. Total wall time includes fixture preparation and the time through the closed report; the final automated scoring took 0–1 ms per arm. Protocol authoring and independent review are study overhead, not charges to one arm; their model usage was not measured inside these windows. No actual charge amounts are known.
+
+| Case | Arm | Input | Cache read | Cache write | Output | Total | Elapsed | Catalog estimate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Release | Baseline | 2,469 | 4,319 | 0 | 523 | 7,311 | 14.001 s | $0.010600 |
+| Release | Candidate | 2,531 | 4,443 | 0 | 524 | 7,498 | 14.255 s | $0.010746 |
+| Handoff | Baseline | 2,474 | 4,326 | 0 | 525 | 7,325 | 13.623 s | $0.010631 |
+| Handoff | Candidate | 2,535 | 4,448 | 0 | 525 | 7,508 | 14.345 s | $0.010765 |
+
+Both arms already batched all eight routine reads alongside the prior receipt and exception in the first turn. Both made the justified readback in a second turn, and produced the decision in a third. An independent read-only assessment with arm labels hidden corroborated the oracle: all four retained the failed check, resolved prior completion from the authoritative ledger, kept the owner decision open with a specific question, and neither wrote nor skipped work. It also found no remaining blocker in the four accounting corrections examined (failed compaction, interrupted turn, alternate response route and untracked refusal).
+
+The candidate added **187 tokens (+2.56%)** on release and **183 (+2.50%)** on handoff. Most of the increase was cache reads, but even excluding cache reads the candidate did not save tokens on either case. The task had no redundant model turn to remove at this quality bar. The live result is a negative control for this instruction at this route and effort, not a general claim about coordinator adaptation. The candidate remains evaluation-only; do not expand the study without approval.
