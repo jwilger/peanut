@@ -6,6 +6,7 @@ import {
   writeFileSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   mkdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,9 +35,11 @@ const project = {
   tests: ["tests/**", "src/**"],
 };
 function fixture(t: import("node:test").TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), "drafts-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const cwd = join(dir, "repo");
+  const root = mkdtempSync(join(tmpdir(), "drafts-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "agent");
+  mkdirSync(dir);
+  const cwd = join(root, "repo");
   mkdirSync(cwd);
   writeFileSync(join(cwd, "Cargo.toml"), "[workspace]");
   const personal = join(dir, "peanut.json"),
@@ -124,6 +127,9 @@ function fixture(t: import("node:test").TestContext) {
     notices,
     sent,
     dir,
+    switchModel: () => {
+      Object.assign(ctx, { model: models[1] });
+    },
     trust: (v: boolean) => (trusted = v),
     command: (x: string) => handler(x, ctx),
     review: (scope: string, seq: string[], hook = () => {}) => {
@@ -221,6 +227,69 @@ test("a follow-up changes ordering without losing unsaved preferences and role a
   const saved = JSON.parse(readFileSync(f.personal, "utf8"));
   assert.deepEqual(saved.subscriptions, [a]);
   assert.equal(saved.roles.investigator.effort, "low");
+});
+test("targeted role change preserves partial policy, off and long chains", async (t) => {
+  const f = fixture(t);
+  f.models.push(...["c", "d"].map((id) => ({ ...f.models[0], id })));
+  const prior = {
+    capability: { strong: [b, a, "demo/c", "demo/d"] },
+    effort: { low: "off" },
+    roles: { implementer: { capability: "strong" } },
+    subscriptions: [b],
+  };
+  writeFileSync(f.personal, JSON.stringify(prior));
+  await f.command("setup adjust only implementer effort");
+  const response = await f.call("setup_personal", {
+    message: "Use high effort for implementation",
+    assignments: [{ role: "implementer", effort: "high" }],
+  });
+  assert.match(response, /review personal/);
+  await f.review("personal", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), {
+    ...prior,
+    roles: { implementer: { capability: "strong", effort: "high" } },
+  });
+});
+for (const when of ["before", "during"])
+  test(`model switch ${when} review invalidates implicit routes`, async (t) => {
+    const f = fixture(t);
+    const before = readFileSync(f.personal, "utf8");
+    await f.command("setup");
+    await f.command("allow " + a);
+    assert.match(
+      await f.call("setup_personal", {
+        message: "Adjust effort",
+        assignments: [{ role: "implementer", effort: "high" }],
+      }),
+      /review personal/,
+    );
+    if (when === "before") f.switchModel();
+    await f.review("personal", ["r", "y"], f.switchModel);
+    assert.equal(readFileSync(f.personal, "utf8"), before);
+    if (when === "before") assert.equal(f.frames.length, 0);
+  });
+test("browse trusted nested paths and later pages but not external links or untrusted folders", async (t) => {
+  const f = fixture(t);
+  const workflows = join(f.cwd, ".github/workflows");
+  mkdirSync(workflows, { recursive: true });
+  writeFileSync(join(workflows, "rust.yml"), "fixture");
+  const sibling = join(f.cwd, "..", "sibling");
+  mkdirSync(sibling);
+  writeFileSync(join(sibling, "outside-sentinel"), "");
+  symlinkSync(sibling, join(f.cwd, "outside"));
+  for (let i = 0; i < 160; i++) writeFileSync(join(f.cwd, "pkg" + i), "");
+  await f.command("init");
+  const browse = (directory: string, offset = 0) =>
+    f.call("setup_inspect", { scope: "project", directory, offset });
+  assert.match(await browse(".github/workflows"), /rust.yml/);
+  assert.match(await browse(".", 150), /pkg99/);
+  for (const outside of ["outside", "../sibling", ".."]) {
+    const result = await browse(outside);
+    assert.match(result, /Choose a project directory/);
+    assert.doesNotMatch(result, /outside-sentinel/);
+  }
+  f.trust(false);
+  assert.doesNotMatch(await browse(".github/workflows"), /rust.yml/);
 });
 test("existing project context can disqualify the first model for an effective assignment", async (t) => {
   const f = fixture(t);

@@ -12,7 +12,7 @@ import {
   realpathSync,
   existsSync,
 } from "node:fs";
-import { join, dirname, resolve, relative, isAbsolute } from "node:path";
+import { join, dirname, resolve, relative, isAbsolute, sep } from "node:path";
 import { checkMapping, checkProject, ConfigurationError } from "./config.ts";
 import {
   eligible,
@@ -29,7 +29,7 @@ import { loadRoles, type Role } from "./runtime.ts";
 import { review } from "./review.ts";
 
 type Scope = "personal" | "project";
-type Draft = { change: Change; notes: string };
+type Draft = { change: Change; notes: string; sessionModel?: string };
 const names = ["setup_inspect", "setup_personal", "setup_project"];
 const text = (value: string) => ({
   content: [{ type: "text" as const, text: value }],
@@ -38,7 +38,7 @@ const text = (value: string) => ({
 const describe = (e: unknown) => (e instanceof Error ? e.message : String(e));
 function inside(cwd: string, path: string) {
   const rel = relative(cwd, path);
-  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith("../");
+  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 }
 function projectDirectory(ctx: ExtensionContext) {
   if (!ctx.isProjectTrusted()) throw Error("Trust this project first.");
@@ -94,17 +94,38 @@ export function setupChat(
     eligible(ctx.modelRegistry.getAvailable(), minimum).filter(
       (m) => !session?.allowed || session.allowed.includes(key(m)),
     );
-  function inspect(ctx: ExtensionContext, scope: Scope) {
+  function inspect(
+    ctx: ExtensionContext,
+    scope: Scope,
+    directory = ".",
+    offset = 0,
+  ) {
     if (scope === "project") {
       const path = join(projectDirectory(ctx), "peanut.json");
       const { object, text } = baseline(path);
       checkProject(object, path);
+      const dir = realpathSync(resolve(ctx.cwd, directory));
+      if (
+        !inside(realpathSync(ctx.cwd), dir) ||
+        inside(realpathSync(agentDir), dir) ||
+        /(^|\/)\.(git|env)(\.|\/|$)/.test(dir)
+      )
+        throw Error("Choose a project directory.");
+      const entries = readdirSync(dir, { withFileTypes: true })
+        .filter(
+          (e) =>
+            !e.name.startsWith(".env") &&
+            e.name !== ".git" &&
+            !e.isSymbolicLink(),
+        )
+        .map((e) => e.name + (e.isDirectory() ? "/" : ""))
+        .sort();
       return {
         configured: text !== undefined,
         settings: object,
-        entries: readdirSync(ctx.cwd)
-          .filter((f) => !f.startsWith(".env"))
-          .slice(0, 150),
+        directory,
+        entries: entries.slice(offset, offset + 150),
+        nextOffset: offset + 150 < entries.length ? offset + 150 : undefined,
       };
     }
     const { object, text } = baseline(personal);
@@ -153,12 +174,16 @@ export function setupChat(
     name: "setup_inspect",
     label: "Inspect setup",
     description:
-      "Inspect current personal policy, roles and eligible models, or trusted project settings and root entries. No measurement access.",
+      "Inspect personal settings and roles, or trusted project settings and directory entries. Browse nested project directories using a relative directory and page with nextOffset. Use read for relevant files. No measurement access.",
     parameters: T.Object({
       scope: T.Union([T.Literal("personal"), T.Literal("project")]),
+      directory: T.Optional(T.String()),
+      offset: T.Optional(T.Integer({ minimum: 0 })),
     }),
-    async execute(_id, { scope }, _signal, _update, ctx) {
-      return perform(ctx, () => JSON.stringify(inspect(ctx, scope)));
+    async execute(_id, { scope, directory, offset }, _signal, _update, ctx) {
+      return perform(ctx, () =>
+        JSON.stringify(inspect(ctx, scope, directory, offset)),
+      );
     },
   });
   pi.registerTool({
@@ -166,7 +191,7 @@ export function setupChat(
     name: "setup_personal",
     label: "Draft personal policy",
     description:
-      "Draft ordered model chains, thinking per effort and justified overrides. Omit preferences to keep local, provider, priority and confirmed subscription choices. Never writes.",
+      "Draft only requested changes. Omit unchanged chains, thinking, role fields and preferences; omitted fields keep their previous values. For first setup supply all tier chains and thinking levels. Never writes.",
     parameters: T.Object(
       { ...proposalSchema.properties, preferences: T.Optional(preferences) },
       { additionalProperties: false },
@@ -184,7 +209,12 @@ export function setupChat(
           const text = disk.text;
           const object: unknown = prior ? JSON.parse(prior.json) : disk.object;
           checkMapping(object, personal);
-          const policy = validateProposal(args, available(ctx), object);
+          const policy = validateProposal(
+            args,
+            available(ctx),
+            object,
+            ctx.model && key(ctx.model),
+          );
           if (!policy)
             throw Error(
               "Invalid recommendation: verify roles, permitted models and thinking across every route.",
@@ -198,12 +228,14 @@ export function setupChat(
             else delete updated.subscriptions;
           }
           checkMapping(updated, personal);
-          session!.drafts.personal = makeDraft(
-            personal,
-            text,
-            updated,
-            reasons.join("\n"),
-          );
+          const implicit =
+            !updated.capability?.light ||
+            !updated.capability.standard ||
+            !updated.capability.strong;
+          session!.drafts.personal = {
+            ...makeDraft(personal, text, updated, reasons.join("\n")),
+            sessionModel: implicit && ctx.model ? key(ctx.model) : undefined,
+          };
           return `${reasons.join("\n")}\nDraft only. /peanut review personal`;
         },
         "personal",
@@ -288,6 +320,23 @@ export function setupChat(
       } catch {
         return deny;
       }
+    }
+  }
+  function checkRoutes(ctx: ExtensionContext, draft: Draft) {
+    const mapping: unknown = JSON.parse(draft.change.json);
+    checkMapping(mapping, personal);
+    const current = ctx.model && key(ctx.model);
+    const proposal = validateProposal(
+      { message: "Recheck saved routes" },
+      available(ctx),
+      mapping,
+      current,
+    );
+    if (!proposal || (draft.sessionModel && draft.sessionModel !== current)) {
+      if (session?.drafts.personal === draft) delete session.drafts.personal;
+      throw new Error(
+        "Model routes changed. Request a fresh draft and review again.",
+      );
     }
   }
   async function command(args: string, ctx: ExtensionCommandContext) {
@@ -381,6 +430,7 @@ export function setupChat(
         return true;
       }
       if (arg === "project") projectDirectory(ctx);
+      else checkRoutes(ctx, draft);
       if (
         !(await review(ctx, draft.change, arg, draft.notes)) ||
         ctx.signal?.aborted
@@ -390,6 +440,7 @@ export function setupChat(
       }
       if (session?.drafts[arg] !== draft)
         throw Error("Draft changed. Review again.");
+      if (arg === "personal") checkRoutes(ctx, draft);
       delete session.drafts[arg];
       if (arg === "project") {
         if (projectDirectory(ctx) !== dirname(draft.change.path))

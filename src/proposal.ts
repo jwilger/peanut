@@ -8,7 +8,6 @@ import type { Mapping } from "./models.ts";
 const closed = { additionalProperties: false };
 const chain = T.Array(T.String(), {
   minItems: 1,
-  maxItems: 3,
   uniqueItems: true,
 });
 const effort = T.Union([
@@ -18,6 +17,7 @@ const effort = T.Union([
 ]);
 const level = T.Union([
   effort,
+  T.Literal("off"),
   T.Literal("minimal"),
   T.Literal("xhigh"),
   T.Literal("max"),
@@ -25,26 +25,30 @@ const level = T.Union([
 export const proposalSchema = T.Object(
   {
     message: T.String({ minLength: 1, maxLength: 2000 }),
-    light: chain,
-    standard: chain,
-    strong: chain,
-    low: level,
-    medium: level,
-    high: level,
-    assignments: T.Array(
-      T.Object(
-        {
-          role: T.String(),
-          capability: T.Union([
-            T.Literal("light"),
-            T.Literal("standard"),
-            T.Literal("strong"),
-          ]),
-          effort,
-        },
-        closed,
+    light: T.Optional(chain),
+    standard: T.Optional(chain),
+    strong: T.Optional(chain),
+    low: T.Optional(level),
+    medium: T.Optional(level),
+    high: T.Optional(level),
+    assignments: T.Optional(
+      T.Array(
+        T.Object(
+          {
+            role: T.String(),
+            capability: T.Optional(
+              T.Union([
+                T.Literal("light"),
+                T.Literal("standard"),
+                T.Literal("strong"),
+              ]),
+            ),
+            effort: T.Optional(effort),
+          },
+          { ...closed, minProperties: 2 },
+        ),
+        { maxItems: 8 },
       ),
-      { maxItems: 8 },
     ),
   },
   closed,
@@ -53,19 +57,26 @@ export function validateProposal(
   value: unknown,
   models: CatalogModel[],
   existing: Mapping,
+  current?: string,
 ) {
   if (!Value.Check(proposalSchema, value)) return;
-  const { light, standard, strong, low, medium, high, assignments, message } =
-    value;
-  const capability = { light, standard, strong },
-    levels = { low, medium, high };
+  const { assignments = [], message } = value;
+  const tiers = ["light", "standard", "strong"] as const;
+  const capability = { ...existing.capability },
+    levels = { ...existing.effort };
+  for (const tier of tiers) if (value[tier]) capability[tier] = value[tier];
+  for (const effort of ["low", "medium", "high"] as const)
+    if (value[effort]) levels[effort] = value[effort];
+  // Resolve omitted keys for validation, not serialization. They follow the session.
+  const chainFor = (tier: (typeof tiers)[number]) =>
+    capability[tier] ?? (current ? [current] : []);
   const roster = loadRoles();
   const roles = { ...existing.roles };
   const seen = new Set<string>();
-  for (const { role, capability, effort } of assignments) {
+  for (const { role, ...patch } of assignments) {
     if (!roster.has(role) || seen.has(role)) return;
     seen.add(role);
-    roles[role] = { capability, effort };
+    roles[role] = { ...roles[role], ...patch };
   }
   const reasons = [
     message.replace(/\p{Cc}/gu, " "),
@@ -74,34 +85,35 @@ export function validateProposal(
   const lookup = new Map(
     models.map((m) => [key(m), supportedThinkingLevels(m)]),
   );
-  for (const ids of Object.values(capability))
-    if (ids.some((id) => !lookup.has(id))) return;
+  for (const tier of tiers) {
+    const ids = chainFor(tier);
+    if (!ids.length || ids.some((id) => !lookup.has(id))) return;
+  }
   for (const { name, needs } of roster.values()) {
     const route = { ...needs, ...roles[name] };
-    const thinking = levels[route.effort];
-    const tiers = ["light", "standard", "strong"] as const;
+    const thinking = levels[route.effort] ?? route.effort;
     for (const tier of tiers.slice(tiers.indexOf(route.capability))) {
-      if (capability[tier].some((id) => !lookup.get(id)?.includes(thinking)))
+      if (chainFor(tier).some((id) => !lookup.get(id)?.includes(thinking)))
         return;
     }
     reasons.push(
-      `${name}: ${route.capability} (${capability[route.capability][0]}) at ${thinking}`,
+      `${name}: ${route.capability} (${chainFor(route.capability)[0]}) at ${thinking}`,
     );
   }
   // Risk checks use the role's native needs, bypassing personal overrides.
   for (const name of ["reviewer", "verifier"]) {
     const needs = roster.get(name)?.needs;
     if (!needs) return;
-    const chain = capability[needs.capability];
-    const thinking = levels[needs.effort];
+    const chain = chainFor(needs.capability);
+    const thinking = levels[needs.effort] ?? needs.effort;
     if (chain.some((id) => !lookup.get(id)?.includes(thinking))) return;
     reasons.push(
       `Risk ${name}: ${needs.capability} (${chain[0]}) at ${thinking}; ignores role overrides.`,
     );
   }
   return {
-    capability,
-    effort: levels,
+    ...(Object.keys(capability).length ? { capability } : {}),
+    ...(Object.keys(levels).length ? { effort: levels } : {}),
     ...(Object.keys(roles).length ? { roles } : {}),
     reasons,
   };
