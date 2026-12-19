@@ -1,0 +1,233 @@
+"""Run from checkout with python, tmux and node_modules. No real provider or settings."""
+
+import http.server
+import json
+import os
+import shlex
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+model = "long-" + "x" * 110 + "-FINAL"
+route = ["mock/" + model]
+turns = []
+script = [
+    ("setup_inspect", {"scope": "personal"}),
+    ("setup_inspect", {"scope": "project"}),
+    (
+        "setup_personal",
+        {
+            "message": "Sole model",
+            "light": route,
+            "standard": route,
+            "strong": route,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "assignments": [],
+        },
+    ),
+    (
+        "setup_project",
+        {"test": "cargo test", "static": "cargo check", "tests": ["tests/**"]},
+    ),
+    (None, "Both drafts ready."),
+    (None, "No, nothing was written."),
+    (
+        "setup_project",
+        {"test": "cargo test --lib", "static": "cargo check", "tests": ["tests/**"]},
+    ),
+    (None, "Project draft revised."),
+]
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def do_POST(self):
+        try:
+            request = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        except (TypeError, ValueError):
+            self.send_error(400)
+            return
+        name, result = script[len(turns)]
+        turns.append(name)
+        if name:
+            assert name in [t["function"]["name"] for t in request["tools"]]
+            fn = {"name": name, "arguments": json.dumps(result)}
+            delta = {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "type": "function",
+                        "id": "call_" + str(len(turns)),
+                        "function": fn,
+                    }
+                ],
+            }
+        else:
+            delta = {"role": "assistant", "content": result}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for d, finish in [(delta, None), ({}, "tool_calls" if name else "stop")]:
+            chunk = {
+                "id": "fixture",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": model,
+                "choices": [{"index": 0, "delta": d, "finish_reason": finish}],
+            }
+            self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+repo = Path.cwd()
+socket = "peanut-" + str(os.getpid())
+
+
+def tm(*args):
+    return sp.check_output(["tmux", "-L", socket, *args], text=True)
+
+
+def send(*keys):
+    tm("send-keys", *keys)
+    time.sleep(0.35)
+
+
+def resize(cols, rows):
+    tm("resize-window", "-x", str(cols), "-y", str(rows))
+    time.sleep(0.45)
+
+
+def screen(*required):
+    frame = ""
+    for _ in range(50):
+        frame = tm("capture-pane", "-p")
+        if all(word in frame for word in required):
+            print(
+                tm("display-message", "-p", "#{window_width}x#{window_height}").strip(),
+                *required,
+            )
+            return frame
+        time.sleep(0.1)
+    raise AssertionError((required, frame, turns))
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    agent = root / "agent"
+    agent.mkdir()
+    sp.run(["git", "init", "-q", tmp], check=True)
+    (root / "Cargo.toml").write_text("[workspace]\n")
+    personal = agent / "peanut.json"
+    project = root / ".pi/peanut.json"
+    provider = {
+        "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
+        "api": "openai-completions",
+        "apiKey": "fixture",
+        "models": [
+            {
+                "id": model,
+                "name": model,
+                "reasoning": True,
+                "contextWindow": 64000,
+                "maxTokens": 8192,
+            }
+        ],
+    }
+    (agent / "models.json").write_text(json.dumps({"providers": {"mock": provider}}))
+    cmd = [
+        "env",
+        "-i",
+        "TERM=xterm-256color",
+        "LANG=C.UTF-8",
+        "HOME=" + tmp,
+        "PI_CODING_AGENT_DIR=" + str(agent),
+        "PATH=" + os.environ["PATH"],
+        str(repo / "node_modules/.bin/pi"),
+        "--offline",
+        "--no-session",
+        "--no-mcp",
+        "--no-extensions",
+        "--no-skills",
+        "--no-context-files",
+        "-e",
+        str(repo),
+        "--model",
+        route[0],
+        "--tui-mode",
+        sys.argv[1] if len(sys.argv) > 1 else "fullscreen",
+    ]
+    tm("new-session", "-d", "-x", "80", "-y", "24", "-c", tmp, shlex.join(cmd))
+    try:
+        screen("peanut")
+        send("/peanut setup Configure both scopes", "Enter")
+        screen("Both drafts ready.")
+        send("/peanut review personal", "Enter")
+        screen("personal file", "Home/End", "Esc: discuss")
+        send("Down")
+        screen("file  2-")
+        send("Up")
+        screen("file  1-")
+        send("PageDown")
+        screen("file  21-")
+        send("PageUp")
+        screen("file  1-")
+        resize(44, 10)
+        send("End")
+        screen("personal file", "}", "Esc: discuss")
+        send("Home")
+        screen("file  1-", "Home/End")
+        send("d")
+        screen("personal diff", "+ {")
+        send("End")
+        screen("+ }", "Esc: discuss")
+        send("r")
+        screen("Enter / Esc: No", "Y: Yes")
+        resize(32, 6)
+        screen("Resize")
+        send("y")
+        assert not personal.exists()
+        resize(64, 16)
+        send("Escape")
+        send("Did that save?", "Enter")
+        screen("No, nothing was written.")
+        send("/peanut review personal", "Enter")
+        send("End")
+        screen("FINAL", "Esc: discuss")
+        send("r")
+        screen("Enter / Esc: No", "Y: Yes")
+        send("Enter")
+        assert not personal.exists()
+        send("/peanut review personal", "Enter")
+        send("r")
+        screen("Enter / Esc: No", "Y: Yes")
+        send("y")
+        assert json.loads(personal.read_text())["capability"]["strong"] == route
+        assert not project.exists()
+        saved = personal.read_bytes()
+        send("Revise test to cargo test --lib", "Enter")
+        screen("Project draft revised.")
+        send("/peanut review project", "Enter")
+        screen("cargo test --lib", "Esc: discuss")
+        send("r")
+        screen("Enter / Esc: No", "Y: Yes")
+        send("y")
+        assert json.loads(project.read_text())["checks"]["test"] == "cargo test --lib"
+        assert personal.read_bytes() == saved
+        send("/peanut done", "Enter")
+        assert len(turns) == len(script)
+        print(
+            "PASS: first setup, no-write defaults, discussion, revision, independent exact saves"
+        )
+    finally:
+        tm("kill-server")
+        server.shutdown()

@@ -1,0 +1,312 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  existsSync,
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  mkdirSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+} from "@earendil-works/pi-coding-agent";
+import { register } from "../index.ts";
+
+const a = "demo/a",
+  b = "demo/b";
+const policy = {
+  message: "B is more reliable on these checks.",
+  light: [a],
+  standard: [b, a],
+  strong: [b],
+  low: "low",
+  medium: "medium",
+  high: "high",
+  assignments: [],
+};
+const project = {
+  test: "cargo test",
+  static: "cargo check",
+  tests: ["tests/**", "src/**"],
+};
+function fixture(t: import("node:test").TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "drafts-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, "repo");
+  mkdirSync(cwd);
+  writeFileSync(join(cwd, "Cargo.toml"), "[workspace]");
+  const personal = join(dir, "peanut.json"),
+    repo = join(cwd, ".pi/peanut.json");
+  writeFileSync(
+    personal,
+    JSON.stringify({
+      classifier: "demo/judge",
+      subscriptions: [b],
+      roles: { implementer: { capability: "light" } },
+    }),
+  );
+  const models = ["a", "b"].map((id) => ({
+    provider: "demo",
+    id,
+    reasoning: true,
+    contextWindow: 10000,
+    baseUrl: "private-address",
+  }));
+  let tools: string[] = [],
+    trusted = true,
+    keys: string[] = [],
+    during = () => {};
+  const frames: string[] = [];
+  const notices: string[] = [];
+  const sent: string[] = [];
+  const ctx = {
+    cwd,
+    hasUI: true,
+    mode: "tui",
+    isIdle: () => true,
+    isProjectTrusted: () => trusted,
+    model: models[0],
+    modelRegistry: { getAvailable: () => models },
+    ui: {
+      select: async () => undefined,
+      setStatus() {},
+      notify: (x: string) => notices.push(x),
+      custom: async (make: Function) => {
+        let result;
+        const terminal = { rows: 12, columns: 52 };
+        const ui = make(
+          { terminal, requestRender() {} },
+          {},
+          {},
+          (r: unknown) => {
+            result = r;
+          },
+        );
+        const draw = () => frames.push(ui.render(terminal.columns).join("\n"));
+        draw();
+        for (const key of keys) {
+          if (key === "shrink") terminal.rows = 4;
+          else ui.handleInput(key);
+          draw();
+        }
+        during();
+        return result;
+      },
+    },
+  } as unknown as ExtensionCommandContext;
+  let handler!: Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
+  const actions = new Map<string, Function>();
+  register(
+    {
+      registerCommand(name: string, c: { handler: typeof handler }) {
+        if (name === "peanut") handler = c.handler;
+      },
+      registerTool(tool: { name: string; execute: Function }) {
+        actions.set(tool.name, tool.execute);
+      },
+      on() {},
+      sendUserMessage: (x: string) => sent.push(x),
+      getActiveTools: () => tools,
+      setActiveTools: (x: string[]) => (tools = x),
+    } as unknown as ExtensionAPI,
+    dir,
+  );
+  return {
+    personal,
+    repo,
+    cwd,
+    models,
+    frames,
+    notices,
+    sent,
+    dir,
+    trust: (v: boolean) => (trusted = v),
+    command: (x: string) => handler(x, ctx),
+    review: (scope: string, seq: string[], hook = () => {}) => {
+      keys = seq;
+      during = hook;
+      return handler("review " + scope, ctx);
+    },
+    call: async (name: string, args: unknown) => {
+      assert.ok(
+        tools.includes(name),
+        `${name} should be available during setup`,
+      );
+      return (await actions.get(name)!("id", args, undefined, undefined, ctx))
+        .content[0].text as string;
+    },
+  };
+}
+const end = "\x1b[F",
+  home = "\x1b[H",
+  page = "\x1b[6~",
+  enter = "\r";
+test("discover effective roles and repository evidence without provider secrets, refuse untrusted projects", async (t) => {
+  const f = fixture(t);
+  await f.command("setup");
+  const info = await f.call("setup_inspect", { scope: "personal" });
+  assert.match(info, /implementer/);
+  assert.match(info, /demo\/a/);
+  assert.doesNotMatch(info, /private-address/);
+  assert.match(
+    await f.call("setup_inspect", { scope: "project" }),
+    /Cargo.toml/,
+  );
+  f.trust(false);
+  assert.doesNotMatch(
+    await f.call("setup_inspect", { scope: "project" }),
+    /Cargo.toml/,
+  );
+  assert.match(await f.call("setup_project", project), /trust/i);
+});
+test("independent chat drafts, unlimited revisions, scroll and diff, default no and return to discussion", async (t) => {
+  const f = fixture(t);
+  const before = readFileSync(f.personal, "utf8");
+  await f.command("setup");
+  for (let i = 0; i < 5; i++)
+    assert.match(
+      await f.call("setup_personal", {
+        ...policy,
+        standard: i === 4 ? [a, b] : [b, a],
+      }),
+      /review personal/,
+    );
+  await f.call("setup_project", project);
+  assert.equal(existsSync(f.repo), false);
+  await f.review("personal", [page, end, home, "d", "\x1b"]);
+  assert.match(f.frames.join("\n"), /diff/i);
+  assert.match(f.frames.join("\n"), /subscriptions/);
+  for (const seq of [
+    ["r", enter],
+    ["r", "shrink", "y"],
+    ["r", "\x1b"],
+  ]) {
+    await f.review("personal", seq);
+    assert.equal(readFileSync(f.personal, "utf8"), before);
+  }
+  await f.review("personal", ["r", "y"]);
+  const saved = JSON.parse(readFileSync(f.personal, "utf8"));
+  assert.deepEqual(saved.capability.standard, [a, b]);
+  assert.equal(saved.classifier, "demo/judge");
+  assert.deepEqual(saved.subscriptions, [b]);
+  assert.equal(saved.roles.implementer.capability, "light");
+  assert.equal(existsSync(f.repo), false);
+  await f.review("project", ["D", "R", "Y"]);
+  assert.match(f.frames.join("\n"), /project diff/);
+  assert.deepEqual(JSON.parse(readFileSync(f.repo, "utf8")), {
+    checks: { test: project.test, static: project.static },
+    paths: { tests: project.tests },
+  });
+});
+test("a follow-up changes ordering without losing unsaved preferences and role assignments", async (t) => {
+  const f = fixture(t);
+  await f.command("setup");
+  await f.call("setup_personal", {
+    ...policy,
+    preferences: {
+      local: [a],
+      providers: [],
+      subscriptions: [a],
+      priority: "economy",
+    },
+    assignments: [{ role: "investigator", effort: "low", capability: "light" }],
+  });
+  await f.review("personal", ["\x1b"]);
+  await f.call("setup_personal", { ...policy, standard: [a] });
+  await f.review("personal", ["r", "y"]);
+  const saved = JSON.parse(readFileSync(f.personal, "utf8"));
+  assert.deepEqual(saved.subscriptions, [a]);
+  assert.equal(saved.roles.investigator.effort, "low");
+});
+test("existing project context can disqualify the first model for an effective assignment", async (t) => {
+  const f = fixture(t);
+  f.models[1].contextWindow = 64000;
+  writeFileSync(join(f.cwd, "AGENTS.md"), "x".repeat(31000));
+  writeFileSync(
+    f.personal,
+    JSON.stringify({ capability: { standard: [a, b] } }),
+  );
+  await f.command("setup");
+  const state = JSON.parse(
+    await f.call("setup_inspect", { scope: "personal" }),
+  );
+  assert.equal(
+    state.roles.find((r: { name: string }) => r.name === "implementer")
+      .effective.model,
+    b,
+  );
+});
+test("only a user command releases aggregate measurements or narrows permitted routes", async (t) => {
+  const f = fixture(t);
+  writeFileSync(
+    join(f.dir, "peanut.jsonl"),
+    JSON.stringify({
+      role: "implementer",
+      model: a,
+      attempts: 1,
+      escalations: 0,
+      thinking: "medium",
+      ms: 900,
+      verified: true,
+      tokens: 100,
+      cost: 0.01,
+      checks: ["PRIVATE"],
+    }),
+  );
+  await f.command("setup");
+  assert.doesNotMatch(
+    await f.call("setup_inspect", { scope: "personal" }),
+    /PRIVATE|1\/1 verified/,
+  );
+  await f.command("evidence");
+  assert.match(f.sent.at(-1)!, /1\/1 verified/);
+  assert.doesNotMatch(f.sent.at(-1)!, /PRIVATE/);
+  await f.command("allow " + a);
+  assert.match(
+    await f.call("setup_personal", {
+      ...policy,
+      standard: [a, b],
+      strong: [a],
+    }),
+    /invalid/i,
+  );
+});
+test("wrapped commands preserve meaningful spaces and wide characters", async (t) => {
+  const f = fixture(t);
+  await f.command("init");
+  const command = "printf " + "x".repeat(31) + "    wide 界界  tail";
+  await f.call("setup_project", { ...project, test: command });
+  await f.review("project", [page, "\x1b"]);
+  assert.ok(
+    f.frames.some((frame) => frame.replaceAll("\n", "").includes(command)),
+    f.frames[0],
+  );
+});
+test("stale file, revoked trust and invalid replacement never write", async (t) => {
+  const f = fixture(t);
+  await f.command("setup");
+  await f.call("setup_project", project);
+  await f.review("project", ["r", "y"], () => f.trust(false));
+  assert.equal(existsSync(f.repo), false);
+  await f.call("setup_personal", policy);
+  await f.review("personal", ["r", "y"], () => writeFileSync(f.personal, "{}"));
+  assert.equal(readFileSync(f.personal, "utf8"), "{}");
+  for (const bad of [
+    { light: ["demo/z"] },
+    { standard: [a, a] },
+    { medium: "max" },
+    { assignments: [{ role: "ghost", capability: "light", effort: "medium" }] },
+  ]) {
+    await f.call("setup_personal", policy);
+    assert.match(
+      await f.call("setup_personal", { ...policy, ...bad }),
+      /invalid/i,
+    );
+    await f.review("personal", ["r", "y"]);
+    assert.equal(readFileSync(f.personal, "utf8"), "{}");
+  }
+});

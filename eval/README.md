@@ -1,5 +1,7 @@
 # Decision probes
 
+For the current setup conversation, see [terminal and live trials](../docs/setup-trial.md). Run `python eval/setup-terminal.py fullscreen` and `python eval/setup-terminal.py regular` from the checkout. The interview-specific setup scripts and tests described below are historical: use `f44ef10` for that candidate, not the current extension.
+
 Use Node 22.24+ with installed dependencies. Run from the checkout root. These are comparisons, not CI thresholds. Historical baseline: `6354b48` plus only this harness and the [plan](../docs/research/implementation-plan.md). The first commit containing this file preserves that runnable combination.
 
 - `node --import tsx eval/setup.ts` runs the registered command in temporary directories with a scripted guide. Read the resulting saved `standard` order, not the guide's explanation. The synthetic user authorizes only fixture writes. The guide's text and the user's stated evidence agree. Changing either is **not** the same thing as changing a confirmed menu preference.

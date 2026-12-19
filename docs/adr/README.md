@@ -5,6 +5,7 @@ For the current rules see [ARCHITECTURE.md](../../ARCHITECTURE.md). The [first a
 - [1. Use pi as a personal workbench](0001-workbench.md)
 - [2. Separate private development from distribution](0002-distribution.md)
 - [3. Allocate and verify authority per decision](0003-decision-authority.md)
+- [4. Keep setup discussion in pi and authorize one file at a time](0004-conversational-setup.md)
 
 ## Writing new records
 

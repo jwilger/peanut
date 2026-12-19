@@ -39,7 +39,7 @@ type Recommendation = {
   reasons: string[];
 };
 
-type Change = { path: string; before: string | undefined; json: string };
+export type Change = { path: string; before: string | undefined; json: string };
 
 // Same rule as src/models.ts: a reasoning model needs room for the prompt
 // plus its thinking, so the window must fit ceil(bytes/3) + 2048 tokens.
@@ -170,14 +170,11 @@ export function recommend(
   return { capability, reasons };
 }
 
-export function preview(
-  { capability, reasons }: Recommendation,
-  change: Change,
-) {
+export function recommendationNotes({ capability, reasons }: Recommendation) {
   const tiers = Object.entries(capability)
     .map(([tier, ids]) => `${tier}: ${ids.join(", ")}`)
     .join("\n");
-  return `Personal model policy for ${change.path}\n\n${tiers}\n\n${reasons.join("\n")}\n\nExact JSON:\n${change.json}`;
+  return `${tiers}\n\n${reasons.join("\n")}\n\nExact JSON:`;
 }
 
 /** Read the existing policy file once, before prompting, so the preview and staleness check share one baseline. */

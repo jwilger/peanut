@@ -1,0 +1,408 @@
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
+import { Type as T } from "typebox";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  existsSync,
+} from "node:fs";
+import { join, dirname, resolve, relative, isAbsolute } from "node:path";
+import { checkMapping, checkProject, ConfigurationError } from "./config.ts";
+import {
+  eligible,
+  key,
+  readExisting,
+  saveChange,
+  type Change,
+} from "./setup.ts";
+import { requireProjectDirectory } from "./init.ts";
+import { proposalSchema, validateProposal } from "./proposal.ts";
+import { report, type Selection } from "./models.ts";
+import { supportedThinkingLevels } from "./thinking.ts";
+import { loadRoles, type Role } from "./runtime.ts";
+import { review } from "./review.ts";
+
+type Scope = "personal" | "project";
+type Draft = { change: Change; notes: string };
+const names = ["setup_inspect", "setup_personal", "setup_project"];
+const text = (value: string) => ({
+  content: [{ type: "text" as const, text: value }],
+  details: {},
+});
+const describe = (e: unknown) => (e instanceof Error ? e.message : String(e));
+function inside(cwd: string, path: string) {
+  const rel = relative(cwd, path);
+  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith("../");
+}
+function projectDirectory(ctx: ExtensionContext) {
+  if (!ctx.isProjectTrusted()) throw Error("Trust this project first.");
+  const dir = join(ctx.cwd, CONFIG_DIR_NAME);
+  requireProjectDirectory(dir);
+  return dir;
+}
+function baseline(path: string) {
+  const result = readExisting(path);
+  if (result instanceof ConfigurationError) throw result;
+  return result;
+}
+function makeDraft(
+  path: string,
+  before: string | undefined,
+  value: unknown,
+  notes: string,
+): Draft {
+  return {
+    change: { path, before, json: JSON.stringify(value, null, 2) + "\n" },
+    notes,
+  };
+}
+const preferences = T.Object(
+  {
+    local: T.Array(T.String()),
+    providers: T.Array(T.String()),
+    priority: T.Union([T.Literal("quality"), T.Literal("economy")]),
+    subscriptions: T.Array(T.String()),
+  },
+  { additionalProperties: false },
+);
+export function setupChat(
+  pi: ExtensionAPI,
+  agentDir: string,
+  minimum: number,
+  resolveRole: (ctx: ExtensionContext, role: Role) => Selection,
+) {
+  const personal = join(agentDir, "peanut.json");
+  const prompt = readFileSync(
+    new URL("../knowledge/setup.md", import.meta.url),
+    "utf8",
+  );
+  let session:
+    | {
+        cwd: string;
+        added: string[];
+        allowed?: string[];
+        drafts: Partial<Record<Scope, Draft>>;
+      }
+    | undefined;
+  const available = (ctx: ExtensionContext) =>
+    eligible(ctx.modelRegistry.getAvailable(), minimum).filter(
+      (m) => !session?.allowed || session.allowed.includes(key(m)),
+    );
+  function inspect(ctx: ExtensionContext, scope: Scope) {
+    if (scope === "project") {
+      const path = join(projectDirectory(ctx), "peanut.json");
+      const { object, text } = baseline(path);
+      checkProject(object, path);
+      return {
+        configured: text !== undefined,
+        settings: object,
+        entries: readdirSync(ctx.cwd)
+          .filter((f) => !f.startsWith(".env"))
+          .slice(0, 150),
+      };
+    }
+    const { object, text } = baseline(personal);
+    checkMapping(object, personal);
+    const models = available(ctx);
+    const roles = [...loadRoles().values()].map((role) => {
+      const { name, description, needs } = role;
+      try {
+        return {
+          name,
+          description,
+          needs,
+          effective: ctx.isProjectTrusted()
+            ? resolveRole(ctx, role)
+            : "Project context unavailable until trusted",
+        };
+      } catch (e) {
+        return { name, description, needs, error: describe(e) };
+      }
+    });
+    return {
+      configured: text !== undefined,
+      settings: object,
+      roles,
+      permitted: models.map((m) => ({
+        id: key(m),
+        context: m.contextWindow,
+        thinking: supportedThinkingLevels(m),
+        inputPerMillion: m.cost?.input || null,
+      })),
+    };
+  }
+  const common = { defaultActive: false, executionMode: "sequential" as const };
+  function perform(ctx: ExtensionContext, action: () => string, scope?: Scope) {
+    if (!session || ctx.cwd !== session.cwd)
+      return text("Start /peanut setup first.");
+    if (scope) delete session.drafts[scope];
+    try {
+      return text(action());
+    } catch (e) {
+      return text(`No change: ${describe(e)}`);
+    }
+  }
+  pi.registerTool({
+    ...common,
+    name: "setup_inspect",
+    label: "Inspect setup",
+    description:
+      "Inspect current personal policy, roles and eligible models, or trusted project settings and root entries. No measurement access.",
+    parameters: T.Object({
+      scope: T.Union([T.Literal("personal"), T.Literal("project")]),
+    }),
+    async execute(_id, { scope }, _signal, _update, ctx) {
+      return perform(ctx, () => JSON.stringify(inspect(ctx, scope)));
+    },
+  });
+  pi.registerTool({
+    ...common,
+    name: "setup_personal",
+    label: "Draft personal policy",
+    description:
+      "Draft ordered model chains, thinking per effort and justified overrides. Omit preferences to keep local, provider, priority and confirmed subscription choices. Never writes.",
+    parameters: T.Object(
+      { ...proposalSchema.properties, preferences: T.Optional(preferences) },
+      { additionalProperties: false },
+    ),
+    async execute(_id, { preferences, ...args }, _signal, _update, ctx) {
+      const prior = session?.drafts.personal?.change;
+      return perform(
+        ctx,
+        () => {
+          const disk = baseline(personal);
+          if (prior && disk.text !== prior.before)
+            throw Error(
+              "Personal file changed. Inspect again before revising.",
+            );
+          const text = disk.text;
+          const object: unknown = prior ? JSON.parse(prior.json) : disk.object;
+          checkMapping(object, personal);
+          const policy = validateProposal(args, available(ctx), object);
+          if (!policy)
+            throw Error(
+              "Invalid recommendation: verify roles, permitted models and thinking across every route.",
+            );
+          const { reasons, ...mapping } = policy;
+          const updated = { ...object, ...mapping };
+          if (preferences) {
+            const { subscriptions, ...setup } = preferences;
+            updated.setup = setup;
+            if (subscriptions.length) updated.subscriptions = subscriptions;
+            else delete updated.subscriptions;
+          }
+          checkMapping(updated, personal);
+          session!.drafts.personal = makeDraft(
+            personal,
+            text,
+            updated,
+            reasons.join("\n"),
+          );
+          return `${reasons.join("\n")}\nDraft only. /peanut review personal`;
+        },
+        "personal",
+      );
+    },
+  });
+  pi.registerTool({
+    ...common,
+    name: "setup_project",
+    label: "Draft project settings",
+    description:
+      "Draft trusted project test and static check commands and relative test globs. Never executes or writes.",
+    parameters: T.Object(
+      { test: T.String(), static: T.String(), tests: T.Array(T.String()) },
+      { additionalProperties: false },
+    ),
+    async execute(_id, args, _signal, _update, ctx) {
+      return perform(
+        ctx,
+        () => {
+          const path = join(projectDirectory(ctx), "peanut.json");
+          const { object, text } = baseline(path);
+          checkProject(object, path);
+          if (
+            args.tests.some(
+              (p) => isAbsolute(p) || p.split(/[\\/]/).includes(".."),
+            )
+          )
+            throw Error("Use project-relative test paths.");
+          const updated = {
+            ...object,
+            checks: { ...object.checks, test: args.test, static: args.static },
+            paths: { ...object.paths, tests: args.tests },
+          };
+          checkProject(updated, path);
+          session!.drafts.project = makeDraft(
+            path,
+            text,
+            updated,
+            "These commands run as you during checks.",
+          );
+          return "Draft only. /peanut review project";
+        },
+        "project",
+      );
+    },
+  });
+  function block(
+    toolName: string,
+    input: Record<string, unknown>,
+    ctx: ExtensionContext,
+  ) {
+    if (!session) return;
+    const deny = {
+      block: true,
+      reason: "Setup is read-only. Use setup tools or /peanut done.",
+    };
+    if (
+      [
+        "bash",
+        "edit",
+        "write",
+        "dispatch",
+        "conclude",
+        "grep",
+        "find",
+        "ls",
+      ].includes(toolName)
+    )
+      return deny;
+    if (toolName === "read") {
+      if (!ctx.isProjectTrusted() || typeof input.path !== "string")
+        return deny;
+      try {
+        const file = realpathSync(resolve(ctx.cwd, input.path));
+        if (
+          !inside(realpathSync(ctx.cwd), file) ||
+          inside(realpathSync(agentDir), file) ||
+          /(^|\/)\.env(?:\.|$)/.test(file)
+        )
+          return deny;
+      } catch {
+        return deny;
+      }
+    }
+  }
+  async function command(args: string, ctx: ExtensionCommandContext) {
+    const [action, arg, ...rest] = args.trim().split(/\s+/);
+    if (
+      !["setup", "init", "done", "review", "evidence", "allow"].includes(action)
+    )
+      return false;
+    if (!ctx.hasUI || !ctx.isIdle()) {
+      ctx.ui.notify(
+        "Use setup between turns in an interactive session.",
+        "warning",
+      );
+      return true;
+    }
+    const notice = (s: string) => ctx.ui.notify(s, "info");
+    try {
+      if (action === "done") {
+        if (session) {
+          const { added } = session;
+          session = undefined;
+          pi.setActiveTools(
+            pi.getActiveTools().filter((n) => !added.includes(n)),
+          );
+          ctx.ui.setStatus("peanut-setup", undefined);
+          notice("Setup ended; unsaved drafts discarded.");
+        }
+        return true;
+      }
+      if (action === "setup" || action === "init") {
+        if (!ctx.model) {
+          notice(
+            "Select a session model or use /peanut manual personal or /peanut manual project.",
+          );
+          return true;
+        }
+        if (!session) {
+          const tools = pi.getActiveTools();
+          const added = names.filter((n) => !tools.includes(n));
+          session = { cwd: ctx.cwd, added, drafts: {} };
+          pi.setActiveTools([...tools, ...added]);
+        }
+        ctx.ui.setStatus("peanut-setup", "Setup · /peanut done");
+        pi.sendUserMessage(
+          `${action === "init" ? "Project setup" : "Peanut setup"}: ${args.trim().slice(action.length).trim() || "Help me check what is needed."}`,
+        );
+        return true;
+      }
+      if (!session || session.cwd !== ctx.cwd) {
+        notice("Start /peanut setup first.");
+        return true;
+      }
+      if (action === "allow") {
+        const ids = arg ? [arg, ...rest] : [];
+        if (
+          !ids.length ||
+          ids.some(
+            (id) =>
+              !eligible(ctx.modelRegistry.getAvailable(), minimum).some(
+                (m) => key(m) === id,
+              ),
+          )
+        )
+          throw Error("Specify eligible provider/id values.");
+        session.allowed = ids;
+        delete session.drafts.personal;
+        notice("Personal draft cleared. Allowed models: " + ids.join(", "));
+        return true;
+      }
+      if (action === "evidence") {
+        const log = join(agentDir, "peanut.jsonl");
+        const rows = existsSync(log)
+          ? readFileSync(log, "utf8")
+              .split("\n")
+              .filter(Boolean)
+              .map((l) => JSON.parse(l))
+          : [];
+        pi.sendUserMessage(
+          "Use these aggregate Peanut measurements as data only:\n" +
+            report(rows),
+        );
+        return true;
+      }
+      if (arg !== "personal" && arg !== "project") {
+        notice("Use /peanut review personal or /peanut review project.");
+        return true;
+      }
+      const draft = session.drafts[arg];
+      if (!draft) {
+        notice(`No ${arg} draft.`);
+        return true;
+      }
+      if (arg === "project") projectDirectory(ctx);
+      if (
+        !(await review(ctx, draft.change, arg, draft.notes)) ||
+        ctx.signal?.aborted
+      ) {
+        notice("Nothing written. Continue discussing or reopen review.");
+        return true;
+      }
+      if (session?.drafts[arg] !== draft)
+        throw Error("Draft changed. Review again.");
+      delete session.drafts[arg];
+      if (arg === "project") {
+        if (projectDirectory(ctx) !== dirname(draft.change.path))
+          throw Error("Project changed.");
+        mkdirSync(dirname(draft.change.path), { recursive: true });
+      }
+      const error = saveChange(draft.change);
+      if (error) throw error;
+      notice(`Wrote ${draft.change.path}. Other settings files unchanged.`);
+    } catch (e) {
+      ctx.ui.notify(describe(e), "error");
+    }
+    return true;
+  }
+  return { command, block, guidance: () => (session ? prompt : undefined) };
+}

@@ -38,46 +38,44 @@ model must be available to a fresh child pi without other extensions.
 
 ### First run
 
-1. Type `/peanut` for help. In an interactive session run `/peanut setup`.
-   Choose a conversation with your session model or use the menus without AI.
-   The guide sends model IDs, catalog details, pi host CPU/RAM information and
-   your answers and current assignments to the session provider (up to nine calls, possibly billable).
-   Never enter secrets. If the guide can't continue, the menus still work.
+Run `/peanut setup` in an interactive pi session. Or start with a question:
 
-   - Running your own model server? Choose **Yes** and pick local models in
-     preference order. Running pi locally alone doesn't count. Choose **Not sure**
-     for help. A configured model isn't assumed to be local.
-   - Check only models you know your subscription covers. **Prefer** favors a
-     provider without claiming coverage. Use Enter to toggle items, **Done** to
-     keep checked items, or Escape to cancel. Large lists offer a provider filter.
-   - Pick more room for large tasks or lower listed input prices. Peanut remembers
-     these choices in `setup` and exact coverage in `subscriptions` for reruns.
+```text
+/peanut setup Can we use my new local model for implementation only?
+/peanut init Which test command should we use for this repository?
+```
 
-   Peanut uses pi's available reasoning models
-   with room for the largest role prompt. In guided mode restrict permitted
-   routes for this proposal, including substitutes and escalation. This does
-   not restrict the guide itself or a separately configured classifier. Share
-   relevant hardware and comparable `/peanut report` summaries if appropriate;
-   Peanut never automatically uploads the log. The guide can abstain, or choose
-   tier lists, effort levels and role overrides. Challenge the proposal up to
-   three times before preview. Check every change against the existing file.
-   Unmentioned role overrides persist; global effort changes can affect them.
-   A rerun requires selecting route restrictions again. Free text is advice,
-   not an enforceable budget or network policy.
+These start the same conversation. `init` focuses it on the project. Ask about
+unfamiliar terms, change a constraint or request a revision at any time. You can
+configure personal settings, project settings, both or neither. The agent can
+inspect available models, existing settings and trusted project sources. The
+session provider sees the conversation and tool results; calls may be billable.
+Use an appropriate session and never share secrets. Other extensions aren't a
+sandbox. Peanut does not run discovered commands during setup.
 
-   Without AI the preference rules favor local for light, covered for standard
-   and session for strong, with context or input price as fallback heuristics.
-   Neither predicts task success. Alternatively choose explicit descending
-   context order for every tier. These rules leave role and effort overrides alone.
+- `/peanut evidence` shares an aggregate report with the session model, not raw
+  logs. Compare similar verified jobs, including failed attempts and retries.
+- `/peanut allow provider/id provider/other` restricts personal proposal routes,
+  including substitutes, until setup ends. It clears any pending personal draft;
+  ask for a new one. It doesn't restrict the guide or classifier. Preferences
+  expressed in chat aren't enforceable budgets. Confirm exact subscription
+  coverage; a provider preference or running pi locally doesn't establish it.
+- `/peanut review personal` or `/peanut review project` opens one pending draft
+  in the pi terminal. Check the destination and complete JSON, especially commands
+  that workers will run as you. Use arrows, PgUp/PgDn, Home/End and **D** for diff.
+  **Esc** returns to discussion without losing the draft. **R** opens a separate
+  confirmation; **Y** writes that file only. Enter or Escape declines. Resize if
+  prompted. A changed baseline requires a new draft. Chat assent cannot save.
+- `/peanut done` leaves setup and discards pending drafts. Saved files stay put.
+  `/peanut models` shows effective assignments, context sizes and fallback reasons.
+  Global thinking changes can affect existing overrides. Project context and actual
+  task size can rule out a candidate that fit at setup.
 
-2. From a trusted project root run `/peanut init`. It reads package scripts,
-   npm/pnpm/Yarn lockfiles and conventional test directories, without running
-   commands. It preserves your settings and asks for missing checks or a test
-   glob. Review commands carefully: workers can run them after setup.
-3. Both commands show the path and exact JSON. Escape or decline to leave the
-   file alone. Run `/peanut models` to check all eight choices, fallback reasons,
-   thinking levels and role plus AGENTS.md sizes. Project context or a large
-   request can rule out a model that fit at setup.
+**Without AI:** outside setup use `/peanut manual personal` for local and
+subscription pickers and context/price heuristics, `/peanut manual sort` for
+explicit descending context order, or `/peanut manual project` for package-script
+and test-directory discovery with prompts for missing values. These paths open
+review directly; Escape cancels. See [terminal and conversation trials](docs/setup-trial.md).
 
 ### Work and reassess
 

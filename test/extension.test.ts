@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadRoles } from "../src/runtime.ts";
 import peanut, { register } from "../index.ts";
+import { reviewUI } from "./review-ui.ts";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -179,14 +180,14 @@ test("/peanut explains thinking support and clamping for a sparse model", async 
     ui: {
       input: async () => "",
       select: async (_title: string, options: string[]) => options[0],
-      confirm: async (_title: string, message: string) => {
+      custom: reviewUI(async (_title: string, message: string) => {
         preview = message;
         return false;
-      },
+      }),
       notify: (text: string) => notices.push(text),
     },
   } as unknown as ExtensionCommandContext;
-  await command.handler("setup", ctx);
+  await command.handler("manual personal", ctx);
   assert.ok(
     preview.includes(id),
     `Expected ${id} in setup preview: ${preview}`,

@@ -18,6 +18,7 @@ import type {
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
 import { register } from "../index.ts";
+import { reviewUI } from "./review-ui.ts";
 
 const discovered = {
   checks: { test: "npm test", static: "npm run check" },
@@ -109,17 +110,17 @@ function project(
           prompts.push("input");
           return Array.isArray(answer) ? answer.shift() : answer;
         },
-        confirm: async (title: string, message: string) => {
+        custom: reviewUI(async (title: string, message: string) => {
           prompts.push("confirm");
           previews.push(`${title}\n${message}`);
           atConfirm.push(read());
           return approve;
-        },
+        }),
         notify: (message: string) => notices.push(message),
       },
     } as unknown as ExtensionCommandContext;
     await assert.doesNotReject(
-      () => command.handler("init", ctx),
+      () => command.handler("manual project", ctx),
       "init errors should be reported via ui.notify, not thrown",
     );
     const after = read();
@@ -161,7 +162,7 @@ function assertSaved(
   );
 }
 
-test("registered /peanut init writes only trusted, confirmed project settings", async (t) => {
+test("registered /peanut manual project writes only trusted, confirmed project settings", async (t) => {
   await t.test(
     "asks for missing static checks and test paths outside npm",
     async (t) => {

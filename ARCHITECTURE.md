@@ -14,7 +14,7 @@ Classify the choices inside a feature, not the feature as a whole. A valid confi
 
 ## Contracts, context and verification
 
-Use pi for execution and interaction. Define roles by purpose, delegated discretion, relevant knowledge, tools and pre/postconditions, not prescribed sequences. Refuse unmet prerequisites with reasons. Re-evaluate failed postconditions within bounded retries; report remaining blockers rather than weakening checks. Tool lists and observed changes are not a sandbox.
+Use pi for execution and interaction. Keep setup discussion in normal turns. Drafting is not authorization: review a complete, scrollable change and confirm one unchanged file at a time, defaulting to no write. Define roles by purpose, delegated discretion, relevant knowledge, tools and pre/postconditions, not prescribed sequences. Refuse unmet prerequisites with reasons. Re-evaluate failed postconditions within bounded retries; report remaining blockers rather than weakening checks. Tool lists and observed changes are not a sandbox.
 
 Preserve the human's purpose and accepted decisions across handoffs, including the referent of an assent. Give independent review the original obligations, applicable project rules, role responsibilities and relevant knowledge. Do not treat the worker's account of success as the standard or require its reasoning history. Judge the public outcome, including whether a technically correct result serves the purpose. Preserve uncertainty and scope evidence to the observed revision.
 

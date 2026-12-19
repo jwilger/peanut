@@ -17,35 +17,44 @@ import { projectInit } from "./src/init.ts";
 import {
   minContextFor,
   prepareChange,
-  preview,
+  recommendationNotes,
   readExisting,
   saveChange,
   eligible,
 } from "./src/setup.ts";
-import { interview } from "./src/interview.ts";
+import { manual } from "./src/interview.ts";
+import { setupChat } from "./src/setup-chat.ts";
+import { review } from "./src/review.ts";
 
 async function personalSetup(
   ctx: ExtensionCommandContext,
   agentDir: string,
-  promptBytes: number,
+  minimum: number,
+  sort: boolean,
 ) {
   const path = join(agentDir, "peanut.json");
   const cancel = "Peanut setup cancelled; nothing written.";
   const baseline = readExisting(path);
   if (baseline instanceof ConfigurationError)
     return ctx.ui.notify(baseline.message, "error");
-  const minimum = minContextFor(promptBytes);
   const models = eligible(ctx.modelRegistry.getAvailable(), minimum);
   if (!models.length)
     return ctx.ui.notify(
       "No usable reasoning models with enough context; nothing written.",
       "error",
     );
-  const result = await interview(ctx, models, baseline.object, path, minimum);
+  const result = await manual(
+    ctx,
+    models,
+    baseline.object,
+    path,
+    minimum,
+    sort,
+  );
   if (result instanceof ConfigurationError)
     return ctx.ui.notify(result.message, "error");
   if (!result) return ctx.ui.notify(cancel, "info");
-  const { answers, policy, advice } = result;
+  const { answers, policy } = result;
   const { subscriptions, ...setup } = answers;
   const { subscriptions: _old, ...object } = baseline.object;
   const change = prepareChange(
@@ -61,12 +70,7 @@ async function personalSetup(
   );
   if (change instanceof ConfigurationError)
     return ctx.ui.notify(change.message, "error");
-  if (
-    !(await ctx.ui.confirm(
-      "Write personal model policy?",
-      advice + preview(policy, change),
-    ))
-  )
+  if (!(await review(ctx, change, "personal", recommendationNotes(policy))))
     return ctx.ui.notify(cancel, "info");
   if (ctx.signal?.aborted) return ctx.ui.notify(cancel, "info");
   const error = saveChange(change);
@@ -175,6 +179,12 @@ export function register(
   executeRole = run,
 ) {
   const roles = loadRoles();
+  const minimum = minContextFor(
+    Math.max(0, ...[...roles.values()].map((r) => Buffer.byteLength(r.prompt))),
+  );
+  const chat = setupChat(pi, agentDir, minimum, (ctx, role) =>
+    settings(ctx, agentDir).choose(role),
+  );
   let active:
     | {
         role: Role;
@@ -199,7 +209,9 @@ export function register(
     "bash",
     "dispatch",
   ]);
-  pi.on("tool_call", ({ toolName }) => {
+  pi.on("tool_call", ({ toolName, input }, ctx) => {
+    const blocked = chat.block(toolName, input, ctx);
+    if (blocked) return blocked;
     if (
       active &&
       managed.has(toolName) &&
@@ -223,31 +235,31 @@ export function register(
   }
   pi.registerCommand("peanut", {
     description:
-      "setup (personal policy) | init (project setup) | models | report",
+      "setup [request] | init [project request] | review | done | manual | models | report",
     handler: async (args, ctx) => {
-      if (args.trim() === "setup") {
-        if (ctx.hasUI)
-          await personalSetup(
+      if (await chat.command(args, ctx)) return;
+      if (args.trim().startsWith("manual")) {
+        if (!ctx.hasUI)
+          return console.error(
+            "Manual setup requires an interactive terminal.",
+          );
+        if (chat.guidance())
+          return ctx.ui.notify(
+            "Use /peanut done before manual setup.",
+            "warning",
+          );
+        if (args.trim() === "manual project") return projectInit(ctx);
+        if (["manual personal", "manual sort"].includes(args.trim()))
+          return personalSetup(
             ctx,
             agentDir,
-            Math.max(
-              0,
-              ...[...roles.values()].map((r) => Buffer.byteLength(r.prompt)),
-            ),
+            minimum,
+            args.trim() === "manual sort",
           );
-        else
-          console.error(
-            "Peanut setup requires an interactive session; nothing written.",
-          );
-        return;
-      }
-      if (args.trim() === "init") {
-        if (ctx.hasUI) await projectInit(ctx);
-        else
-          console.error(
-            "Peanut init requires an interactive session; nothing written.",
-          );
-        return;
+        return ctx.ui.notify(
+          "Use /peanut manual personal, project or sort.",
+          "info",
+        );
       }
       const s = settings(ctx, agentDir);
       const text =
@@ -262,7 +274,7 @@ export function register(
                 : [],
             )
           : args.trim() === ""
-            ? "Peanut: /peanut setup | init | models | report. setup proposes a personal model policy in the agent directory; init proposes project checks and test paths in .pi/peanut.json; models explains role model selection; report summarises measurements."
+            ? "Peanut: /peanut setup [request] for personal or project setup in chat; init starts with project settings. review personal|project opens a draft; done exits setup. manual personal|project|sort works without AI. models explains role selection; report summarises measurements."
             : [...roles.values()]
                 .map((r) => {
                   try {
@@ -325,6 +337,8 @@ export function register(
     },
   });
   pi.on("before_agent_start", (event) => {
+    const guidance = chat.guidance();
+    if (guidance) return { systemPrompt: event.systemPrompt + "\n" + guidance };
     if (!active) return;
     return {
       systemPrompt:

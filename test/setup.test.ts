@@ -19,6 +19,7 @@ import type {
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
 import { register } from "../index.ts";
+import { reviewUI } from "./review-ui.ts";
 
 const model = (
   provider: string,
@@ -152,16 +153,16 @@ test("/peanut setup previews a personal model policy and writes it only with app
               priorities = [...options];
               return answers[2] === undefined ? undefined : options[answers[2]];
             },
-            confirm: async (title: string, message: string) => {
+            custom: reviewUI(async (title: string, message: string) => {
               seen.push("confirm");
               preview = `${title}\n${message}`;
               unchangedAtConfirm = read() === before;
               return answers[3] ?? false;
-            },
+            }),
             notify: (message: string) => notices.push(message),
           },
         } as unknown as ExtensionCommandContext;
-        await command.handler("setup", ctx);
+        await command.handler("manual personal", ctx);
         const after = read();
         return {
           seen,
@@ -433,7 +434,7 @@ test("/peanut setup previews a personal model policy and writes it only with app
   assert.deepEqual(failures, []);
 });
 
-test("setup agent adapts the interview, but only selections and approval authorize settings", async (t) => {
+test("non-AI recovery keeps selections and permits explicit changes", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "interview-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const path = join(root, "peanut.json");
@@ -458,45 +459,20 @@ test("setup agent adapts the interview, but only selections and approval authori
     } as unknown as ExtensionAPI,
     root,
   );
-  const turns = ["priority", "ask", "local", "subscriptions", "propose"];
-  const requests: string[] = [];
-  const screens: string[] = [];
+  let requests = 0;
   const ctx = {
     hasUI: true,
     model: catalog[4],
     modelRegistry: {
       getAvailable: () => catalog,
-      complete: async (_: unknown, request: unknown) => {
-        requests.push(JSON.stringify(request));
-        return {
-          content: [
-            {
-              type: "toolCall",
-              name: turns.shift(),
-              arguments: {
-                message: "What matters for this machine?",
-                ...(requests.length === 5
-                  ? {
-                      light: [local],
-                      standard: [session],
-                      strong: [session],
-                      low: "low",
-                      medium: "medium",
-                      high: "high",
-                      assignments: [],
-                    }
-                  : { subscriptions: ["metered/budget"] }),
-              },
-            },
-          ],
-        };
+      complete: async () => {
+        requests++;
+        assert.fail("Manual setup must not invoke a model");
       },
     },
     ui: {
       notify() {},
       select: async (title: string, options: string[]) => {
-        screens.push(title);
-        if (title.includes("Setup mode")) return options[0];
         if (title.includes("own hardware")) return options[1];
         if (title.includes("Local models")) {
           assert.ok(
@@ -509,20 +485,15 @@ test("setup agent adapts the interview, but only selections and approval authori
         return options[0];
       },
       input: async () => "quiet operation",
-      confirm: async () => true,
+      custom: reviewUI(async () => true),
     },
   } as unknown as ExtensionCommandContext;
-  await handler("setup", ctx);
-  assert.equal(turns.length, 0);
-  assert.match(requests[0], /memoryGiB/);
-  assert.doesNotMatch(requests.join(""), /unused.invalid/);
-  assert.match(requests[2], /quiet operation/);
-  assert.match(screens[1], /priority/i);
+  await handler("manual personal", ctx);
   const saved = JSON.parse(readFileSync(path, "utf8"));
   assert.deepEqual(saved.subscriptions, [session]);
   assert.deepEqual(saved.setup.local, [local]);
 
-  // Missing tool call falls back once, without losing the prior selections.
+  // A larger catalog must not silently drop prior selections.
   const many = Array.from({ length: 30 }, (_, i) =>
     model("other", `peer${i}`, 32768, 1),
   );
@@ -552,8 +523,8 @@ test("setup agent adapts the interview, but only selections and approval authori
       },
     },
   } as unknown as ExtensionCommandContext;
-  await handler("setup", second);
-  assert.equal(requests.length, 6);
+  await handler("manual personal", second);
+  assert.equal(requests, 0);
   const updated = JSON.parse(readFileSync(path, "utf8"));
   assert.equal(updated.subscriptions, undefined);
   assert.deepEqual(updated.setup.local, [local]);

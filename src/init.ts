@@ -11,6 +11,7 @@ import {
   readOptionalText,
 } from "./config.ts";
 import { readExisting, saveChange } from "./setup.ts";
+import { review } from "./review.ts";
 
 const TEST_DIRS = ["test", "tests", "spec", "__tests__"];
 
@@ -48,7 +49,7 @@ function discover(cwd: string) {
   };
 }
 
-function requireProjectDirectory(dir: string) {
+export function requireProjectDirectory(dir: string) {
   // lstat also sees dangling links; never follow one for project settings.
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (stat?.isSymbolicLink())
@@ -134,9 +135,17 @@ export async function projectInit(ctx: ExtensionCommandContext) {
       ...(enteredTest ? ["checks.test: entered at the prompt"] : []),
       "",
       "Exact JSON:",
-      json,
     ].join("\n");
-    if (!(await ctx.ui.confirm("Write project settings?", preview)))
+    if (
+      !(await review(
+        ctx,
+        { path, before: baseline.text, json },
+        "project",
+        preview,
+      )) ||
+      ctx.signal?.aborted ||
+      !ctx.isProjectTrusted()
+    )
       return ctx.ui.notify(cancel, "info");
     requireProjectDirectory(dir);
     mkdirSync(dir, { recursive: true });
