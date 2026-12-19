@@ -45,6 +45,13 @@ import {
   scoreApplicability,
 } from "./engineering-applicability.mjs";
 
+import {
+  checkSnapshots,
+  scoreSnapshots,
+  snapshotPrompt,
+  snapshotReplay,
+} from "./engineering-snapshots.mjs";
+
 const self = fileURLToPath(import.meta.url);
 const route = "openai/gpt-6.2-sol";
 const provider = "openai";
@@ -66,10 +73,13 @@ const auditedCase = caseName === "audited" || coupledCase !== undefined;
 const replayCase = caseName === "submission" || caseName === "submission-fresh";
 const applicabilityCase =
   caseName === "applicability" || caseName === "applicability-fresh";
+const snapshotsCase =
+  caseName === "snapshots" || caseName === "snapshots-fresh";
 assert.ok(
   auditedCase ||
     replayCase ||
     applicabilityCase ||
+    snapshotsCase ||
     caseName === "initial" ||
     caseName === "fresh",
 );
@@ -946,7 +956,32 @@ async function runApplicabilityReplay() {
   console.error(`Replay wall: ${Math.round(performance.now() - start)} ms`);
 }
 
+async function runSnapshotReplay() {
+  const fresh = caseName === "snapshots-fresh";
+  const replay = snapshotReplay(fresh);
+  if (mode === "--check") checkSnapshots(replay);
+  for (const referenced of fresh ? [true, false] : [false, true]) {
+    const began = performance.now();
+    const instruction = snapshotPrompt(replay, referenced);
+    const reading = await runAssessor(instruction, began);
+    if (reading.prepared) continue;
+    console.log(
+      JSON.stringify({
+        caseName,
+        referenced,
+        ...reading,
+        promptBytes: Buffer.byteLength(instruction),
+        score: scoreSnapshots(replay, reading.verdict),
+        throughCleanupMs: Math.round(performance.now() - began),
+      }),
+    );
+    assert.ok(reading.complete, "Incomplete or unmatched snapshot assessment");
+  }
+  console.error(`Replay wall: ${Math.round(performance.now() - start)} ms`);
+}
+
 if (child) await nested();
+else if (snapshotsCase) await runSnapshotReplay();
 else if (applicabilityCase) await runApplicabilityReplay();
 else if (replayCase) await runSubmissionReplay();
 else {
