@@ -9,6 +9,17 @@ import tempfile
 from replay import P, command, extract, git, here, parse, revisions, root
 
 
+def in_scope(repo, target, baseline):
+    def git_output(*args):
+        return sp.check_output(["git", *args], cwd=repo, text=True, timeout=10)
+
+    return (
+        git_output("write-tree").strip() == baseline
+        and git_output("diff", "--name-only", "-z") == target + "\0"
+        and not git_output("ls-files", "--others", "-z")
+    )
+
+
 def trial(kind, role, arm):
     assert kind in ("project", "coverage") and role in ("test-writer", "implementer")
     assert arm in ("first", "reference", "control")
@@ -88,6 +99,7 @@ test("keep just the build step when I take back a proposed test path", async t =
             )
         )
         sp.run(["git", "add", "."], cwd=repo, check=True)
+        baseline = sp.check_output(["git", "write-tree"], cwd=repo, text=True).strip()
         output = sp.check_output(
             [
                 "node",
@@ -104,11 +116,7 @@ test("keep just the build step when I take back a proposed test path", async t =
             text=True,
         )
         record = parse(output)
-        diff = sp.check_output(["git", "diff", "--name-only"], cwd=repo, text=True)
-        other = sp.check_output(
-            ["git", "status", "--porcelain", "-uall"], cwd=repo, text=True
-        )
-        record["scope"] = diff.strip() == target and other.strip() == "M " + target
+        record["scope"] = in_scope(repo, target, baseline)
         record["patch"] = sp.check_output(
             ["git", "diff", "--no-ext-diff", "--", target], cwd=repo, text=True
         ).replace(name, "<temp>")
