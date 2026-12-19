@@ -13,6 +13,7 @@ from typing import Any
 
 import diagnosis
 import discovery
+import green
 import handoff
 import precedence
 import predicates
@@ -35,7 +36,7 @@ def deadline(*_):
 def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     intervention = arm in ("plain", "counterexample")
     bulletin = arm in ("bulletin", "bulletin-or")
-    reviewing = arm in handoff.ARMS
+    reviewing = arm in handoff.ARMS or arm in green.ARMS
     investigating = (
         reviewing or bulletin or intervention or arm in ("source", "trace", "predicate")
     )
@@ -50,7 +51,11 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
         task, tools, prompt = "B8", "edit,write", regression.PROMPT
         source = ""
     elif reviewing:
-        task, tools, prompt = "B9", "", handoff.prompt(arm)
+        task, tools, prompt = (
+            ("B10", "", green.prompt(arm))
+            if arm in green.ARMS
+            else ("B9", "", handoff.prompt(arm))
+        )
         source = instructions = ""
     elif bulletin:
         source = precedence.FAULTY if arm == "bulletin-or" else precedence.SOURCE
@@ -306,6 +311,7 @@ if __name__ == "__main__":
             "bulletin-or",
             "regression",
             *handoff.ARMS,
+            *green.ARMS,
         ],
     )
     parser.add_argument("--fixed-pack", action="store_true")

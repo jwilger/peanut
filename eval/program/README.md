@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Will the B9 result transfer when a green suite can miss a defect? Keep expanding direct coverage in bounded batches.
+**Current question:** If only the rule changes, do reviewers reverse their verdicts while the files and passing test results remain identical? Keep expanding direct coverage in bounded batches.
+
+[B10 green suite](green.md): all eight faulty reviews located the untested violation. Seven of eight valid reviews accepted the repair. One proposed reintroducing the bug. A separate review missed a wrong truth-table entry for the exact input omitted from the suite. No evidence to prefer an extra counts prompt.
 
 [Codex Terra 6.1](codex.md#transfer-to-a-route-with-off--terra-61) completed all seven B1 settings, including off. All edits and reports passed. Minimal and low again had the same pre-send effort. No quality separation on this small task.
 
