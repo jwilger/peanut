@@ -64,10 +64,21 @@ async function nextTurn(
           : AbortSignal.timeout(30000),
       },
     );
-    const call = result.content.find((c) => c.type === "toolCall");
+    const calls = result.content.filter((c) => c.type === "toolCall");
+    // A completion carrying more than one tool call is ambiguous (e.g. propose
+    // together with abstain): stop instead of silently picking the first.
+    if (calls.length > 1)
+      return { action: undefined, args: undefined, message: "" };
+    const call = calls[0];
     const action = actions.find((a) => a === call?.name);
     const message = call?.arguments.message;
-    if (action && typeof message === "string" && message.trim())
+    // An explicit abstain is honored even with a blank explanation; other
+    // actions still require a non-blank message to carry guidance.
+    if (
+      action &&
+      typeof message === "string" &&
+      (action === "abstain" || message.trim())
+    )
       return {
         action,
         args: call?.arguments,
@@ -339,6 +350,7 @@ export async function interview(
         })
       : undefined;
     if (ctx.signal?.aborted) return;
+    if (turn && turn.action === undefined) return;
     if (guided && !turn) {
       if (prior) return;
       guided = false;

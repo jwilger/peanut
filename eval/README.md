@@ -5,6 +5,20 @@ Use Node 22.24+ with installed dependencies. Run from the checkout root. These a
 - `node --import tsx eval/setup.ts` runs the registered command in temporary directories with a scripted guide. Read the resulting saved `standard` order, not the guide's explanation. The synthetic user authorizes only fixture writes. The guide's text and the user's stated evidence agree. Changing either is **not** the same thing as changing a confirmed menu preference.
 - `node --import tsx eval/review.ts` prints the synthetic batch and checks the scoring key against perfect and indiscriminate answers. `--live` makes three separate pi child runs with no project context or working tools, using the subscription model specified in the evaluation only. Check the current sign-in and costs first. Full guidance, description only, then full guidance again; eight fixed cases per batch, including one duplicate. Use only authorized synthetic cases. Costs are pi estimates, not charges. Report response-format failures separately from semantic failures.
 
+## Engineering trial on 104664d
+
+The installed f7b8e9f Peanut dispatched five jobs against the candidate checkout, each independently verified on its first attempt, no escalation. The parent chose the case, checked the first failure independently and sent the review finding back for a second red/green cycle. The new handoff was evaluated separately; this is not a trial of the new orchestrator. Parent implemented the other increments directly.
+
+| Job and effective model | seconds | reported tokens | estimated USD |
+| --- | ---: | ---: | ---: |
+| Test writer Sol medium | 64.861 | 73997 | .0815495 |
+| Implementer local Qwen high (requested medium) | 55.191 | 113525 | .0555056 partial |
+| Reviewer Astra medium | 28.271 | 48141 | .1914836 |
+| Test writer Sol medium | 60.038 | 78768 | .0883938 |
+| Implementer local Qwen high (requested medium) | 53.440 | 106334 | .0534144 partial |
+
+Dispatch totals include verification, not parent work. Local readings incomplete; verifier settings not separately logged. Actual charges unknown. The first test showed simultaneous propose + abstain reached review, preview and write (98 pass, 1 fail). Rejecting ambiguous turns made 99 green. Independent review then caught whitespace-only abstention falling through to manual preview and write (99 pass, 1 fail). Honoring that abstention made 100 green. The original single valid proposal still works. The parent repeated tests and type checking. Real pi RPC with a synthetic loopback provider and disposable homes saved a revised medium→high setting, wrote nothing after preview rejection or review cancellation, and saved a manually confirmed fallback after an unavailable guide. These are wiring checks, not additional judgment observations.
+
 ## Setup candidate
 
 `node --import tsx eval/setup.ts` now supplies the same decisions through the richer tool schema. [Saved policies](results/setup-candidate.jsonl) for base, duplicate, reversed, swapped and missing evidence give standard A/A/A/B/no write, versus A/A/B/A/A before. This establishes influence, not judgment. `test/proposal.test.ts` separately changes the actual order on challenge, rejects an excluded substitute, unknown IDs, duplicates and unsupported thinking, and checks the explicit sort, rejection, cancellation and stale file.

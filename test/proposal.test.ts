@@ -41,6 +41,8 @@ for (const scenario of [
   "accept",
   "revise",
   "abstain",
+  "propose plus abstain",
+  "blank abstain",
   "excluded",
   "unknown",
   "unsupported",
@@ -55,7 +57,8 @@ for (const scenario of [
     const root = mkdtempSync(join(tmpdir(), "proposal-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const path = join(root, "peanut.json");
-    writeFileSync(path, JSON.stringify(initial));
+    const initialText = JSON.stringify(initial);
+    writeFileSync(path, initialText);
     let setup!: Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
     register(
       {
@@ -72,6 +75,8 @@ for (const scenario of [
     );
     let count = 0,
       preview = "",
+      previewShown = false,
+      reviewed = false,
       challenge = false;
     const requests: string[] = [];
     const ctx = {
@@ -95,12 +100,22 @@ for (const scenario of [
               args.assignments = [
                 { role: "invented", capability: "strong", effort: "high" },
               ];
-            if (scenario === "abstain") {
+            if (scenario === "abstain" || scenario === "blank abstain") {
               name = "abstain";
-              args = { message: "Evidence missing" };
+              args = {
+                message:
+                  scenario === "blank abstain" ? " \t\n " : "Evidence missing",
+              };
             }
           }
-          return { content: [{ type: "toolCall", name, arguments: args }] };
+          const content = [{ type: "toolCall", name, arguments: args }];
+          if (name === "propose" && scenario === "propose plus abstain")
+            content.push({
+              type: "toolCall",
+              name: "abstain",
+              arguments: { message: "Evidence missing" },
+            });
+          return { content };
         },
       },
       ui: {
@@ -117,6 +132,7 @@ for (const scenario of [
               opts[0]
             );
           if (title.includes("Review recommendation")) {
+            reviewed = true;
             if (scenario === "cancel") return undefined;
             if (scenario === "revise" && !challenge) {
               challenge = true;
@@ -130,6 +146,7 @@ for (const scenario of [
             ? "A now verifies more reliably"
             : "B verifies more reliably",
         confirm: async (_: string, text: string) => {
+          previewShown = true;
           preview = text;
           if (scenario === "stale") writeFileSync(path, "{}");
           return scenario !== "decline";
@@ -137,8 +154,29 @@ for (const scenario of [
       },
     } as unknown as ExtensionCommandContext;
     await setup("setup", ctx);
-    const text = readFileSync(path, "utf8"),
-      saved = JSON.parse(text);
+    if (scenario === "blank abstain") {
+      assert.equal(count, 1, "fixture must send abstain after collection");
+      assert.deepEqual(
+        {
+          reviewed,
+          previewShown,
+          policyUnchanged: readFileSync(path).equals(Buffer.from(initialText)),
+        },
+        { reviewed: false, previewShown: false, policyUnchanged: true },
+        "guided setup must stop when abstain has a whitespace-only message",
+      );
+      return;
+    }
+    const text = readFileSync(path, "utf8");
+    if (scenario === "propose plus abstain") {
+      assert.deepEqual(
+        { reviewed, previewShown, policyUnchanged: text === initialText },
+        { reviewed: false, previewShown: false, policyUnchanged: true },
+        "guided setup must refuse a final completion containing both propose and abstain",
+      );
+      return;
+    }
+    const saved = JSON.parse(text);
     if (scenario === "sort") {
       assert.equal(requests.length, 0);
       assert.deepEqual(saved.capability.standard, [a, b, c]);
@@ -153,7 +191,7 @@ for (const scenario of [
     assert.equal(count, scenario === "revise" ? 2 : 1);
     assert.ok(preview.endsWith(text));
     assert.match(requests.at(-1)!, /escalation keeps the same effort/i);
-    assert.match(preview,/escalation keeps the same effort/i);
+    assert.match(preview, /escalation keeps the same effort/i);
     assert.equal(saved.classifier, initial.classifier);
     assert.deepEqual(saved.roles.implementer, initial.roles.implementer);
     assert.equal(saved.roles.investigator.effort, "medium");
