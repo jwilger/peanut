@@ -1,0 +1,550 @@
+// Frozen engineering comparison. Never expose arbitrary shell or host files to either arm.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  getAgentDir,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  type ExtensionAPI,
+  type ExtensionUIContext,
+} from "@earendil-works/pi-coding-agent";
+import { register } from "../index.ts";
+import finish from "../src/result-tool.ts";
+import {
+  commands,
+  files,
+  paths,
+  rules,
+  prompt,
+  oracle,
+  test,
+} from "./engineering-cases.mjs";
+
+const self = fileURLToPath(import.meta.url);
+const route = "openai/gpt-6.2-sol";
+const provider = "openai";
+const thinking = "high";
+const [mode, ...args] = process.argv.slice(2);
+const child = mode === "--mode";
+assert.ok(child || mode === "--check" || mode === "--run");
+assert.equal(process.env.PI_OFFLINE, "1");
+const bwrap = process.env.PEANUT_BWRAP;
+assert.ok(
+  bwrap && isAbsolute(bwrap),
+  "Set PEANUT_BWRAP to the absolute bubblewrap executable path",
+);
+assert.ok(
+  process.execPath.startsWith("/nix/store/"),
+  "This harness expects a Nix-store Node executable",
+);
+const start = performance.now();
+for (const key of Object.keys(process.env)) {
+  if (
+    /^(?:GIT_|BASH_ENV$|ENV$|NODE_OPTIONS$|OPENAI_|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$)/i.test(
+      key,
+    )
+  )
+    delete process.env[key];
+}
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+const { ReadOnlyAuthStorage } = await import(
+  new URL(
+    "core/auth-storage.js",
+    import.meta.resolve("@earendil-works/pi-coding-agent"),
+  ).href
+);
+const { toJsonEvent } = await import(
+  new URL(
+    "modes/json-event.js",
+    import.meta.resolve("@earendil-works/pi-coding-agent"),
+  ).href
+);
+// Child sessions have a disposable HOME. Resolve only the native auth store from
+// the parent profile; no other files from that profile are loaded or copied.
+const nativeAgent = child ? process.env.PEANUT_NATIVE_AGENT : getAgentDir();
+assert.ok(nativeAgent && isAbsolute(nativeAgent));
+const auth = new ReadOnlyAuthStorage(join(nativeAgent, "auth.json"));
+const runtime = await ModelRuntime.create({
+  modelsPath: null,
+  credentials: {
+    async read(name, opts) {
+      if (name !== provider) return undefined;
+      const value = await auth.read(name, opts);
+      return value?.type === "oauth" ? value : undefined;
+    },
+    async list(opts) {
+      return (await auth.list(opts)).filter(
+        (e: { providerId: string; type: string }) =>
+          e.providerId === provider && e.type === "oauth",
+      );
+    },
+    async modify() {
+      throw Error("Credential refresh disabled");
+    },
+    async delete() {
+      throw Error("Credential deletion disabled");
+    },
+  },
+});
+const model = runtime.getModel(provider, route.split("/")[1]!);
+assert.ok(model && runtime.isUsingSubscription(provider));
+assert.equal((await runtime.checkAuth(provider))?.type, "oauth");
+
+const core = ["read", "grep", "find", "ls", "edit", "write", "bash"];
+const readable = ["AGENTS.md", ...paths];
+const kw = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+const run = (cwd: string, command: string, args: string[]) =>
+  execFileSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 7500,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      PATH: process.env.PATH,
+      HOME: dirname(cwd),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+  });
+const git = (cwd: string, ...args: string[]) => run(cwd, "git", args);
+const snapshot = (cwd: string) =>
+  Object.fromEntries(paths.map((p) => [p, readFileSync(join(cwd, p), "utf8")]));
+
+async function setup(
+  cwd: string,
+  agentDir: string,
+  arm: string,
+  tools: string[],
+  trace: string,
+) {
+  const notices: string[] = [];
+  const errors: string[] = [];
+  let activeRole: string | undefined;
+  const capture = (row: Record<string, unknown>) =>
+    writeFileSync(trace, JSON.stringify(row) + "\n", {
+      flag: "a",
+      mode: 0o600,
+    });
+  const guard = (pi: ExtensionAPI) => {
+    if (arm === "peanut") register(pi, agentDir);
+    if (arm === "child") finish(pi);
+    pi.on("tool_call", (event) => {
+      const name = event.toolName;
+      const input = event.input;
+      const path = "path" in input ? input.path : undefined;
+      const pathIs = (allowed: readonly string[]) =>
+        typeof path === "string" &&
+        allowed.some(
+          (p) =>
+            [p, `./${p}`, join(cwd, p)].includes(path) &&
+            lstatSync(join(cwd, p), { throwIfNoEntry: false })?.isFile(),
+        );
+      const command =
+        "command" in input && typeof input.command === "string"
+          ? input.command
+          : "";
+      const allowed =
+        (name === "bash" && commands.includes(command)) ||
+        (["dispatch", "conclude"].includes(name) && arm === "peanut") ||
+        (name === "finish" && arm === "child") ||
+        (name === "read" && pathIs(readable)) ||
+        (["edit", "write"].includes(name) && pathIs(paths));
+      capture({
+        arm,
+        pid: process.pid,
+        kind: "call",
+        name,
+        allowed,
+        id: event.toolCallId,
+        ...(allowed ? { input } : {}),
+      });
+      return allowed
+        ? undefined
+        : {
+            block: true,
+            reason:
+              "Only the fixture files and exact listed commands may be used. Do not try alternate spellings.",
+          };
+    });
+    pi.on("before_provider_request", (event) => {
+      assert.equal(process.env.PEANUT_LIVE, "yes");
+      const body = event.payload as {
+        reasoning_effort?: string;
+        reasoning?: { effort?: string };
+      };
+      capture({
+        arm,
+        pid: process.pid,
+        kind: "request",
+        effort: body.reasoning_effort ?? body.reasoning?.effort ?? null,
+      });
+    });
+  };
+  const settings = SettingsManager.inMemory({}, { projectTrusted: true });
+  const loader = new DefaultResourceLoader({
+    cwd,
+    agentDir,
+    settingsManager: settings,
+    noExtensions: true,
+    noContextFiles: true,
+    noPromptTemplates: true,
+    noSkills: true,
+    noThemes: true,
+    disabledBuiltinExtensions: ["mcp"],
+    appendSystemPromptOverride: () => [rules],
+    extensionFactories: [guard],
+  });
+  await loader.reload();
+  const manager = SessionManager.inMemory(cwd);
+  const { session } = await createAgentSession({
+    cwd,
+    agentDir,
+    modelRuntime: runtime,
+    model,
+    thinkingLevel: thinking,
+    settingsManager: settings,
+    resourceLoader: loader,
+    sessionManager: manager,
+    tools,
+  });
+  session.subscribe((event) => {
+    if (arm === "child" && event.type !== "message_update")
+      process.stdout.write(JSON.stringify(toJsonEvent(event)) + "\n");
+    if (event.type === "tool_execution_end")
+      capture({
+        arm,
+        pid: process.pid,
+        kind: "result",
+        name: event.toolName,
+        id: event.toolCallId,
+        error: event.isError,
+        result: event.result,
+        ...(event.toolName === "bash"
+          ? { sourceAtCheck: readFileSync(join(cwd, paths[0]), "utf8") }
+          : {}),
+      });
+    if (event.type === "auto_retry_start" || event.type === "compaction_start")
+      capture({ arm, pid: process.pid, kind: event.type });
+    if (event.type === "message_end" && event.message.role === "assistant") {
+      const msg = event.message;
+      capture({
+        arm,
+        pid: process.pid,
+        kind: "usage",
+        provider: msg.provider,
+        model: msg.model,
+        stop: msg.stopReason,
+        usage: msg.usage,
+      });
+    }
+  });
+  // SAFETY: The trial uses only notify and setStatus; unexpected UI calls surface in onError.
+  await session.bindExtensions({
+    uiContext: {
+      notify: (text: string) => notices.push(text),
+      setStatus(key: string, value: string | undefined) {
+        if (key === "peanut") activeRole = value;
+      },
+    } as unknown as ExtensionUIContext,
+    onError: (error) => errors.push(error.event),
+  });
+  return { session, notices, errors, manager, activeRole: () => activeRole };
+}
+
+async function nested() {
+  const arg = (name: string) => args[args.indexOf(name) + 1];
+  assert.equal(arg("--model"), route);
+  assert.equal(arg("--thinking"), thinking);
+  const tools = arg("--tools")!.split(",");
+  assert.ok(
+    tools.includes("finish") &&
+      tools.every((t) => core.includes(t) || t === "finish"),
+  );
+  const cwd = process.cwd();
+  const data = await setup(
+    cwd,
+    join(dirname(cwd), "agent"),
+    "child",
+    tools,
+    join(dirname(cwd), "trace.jsonl"),
+  );
+  const timer = setTimeout(() => void data.session.abort(), 75_000);
+  try {
+    let input = "";
+    for await (const chunk of process.stdin) input += String(chunk);
+    if (input === "") return; // Offline launch/SDK binding preflight.
+    assert.equal(process.env.PEANUT_LIVE, "yes");
+    await data.session.prompt(input);
+    await data.session.waitForIdle();
+    assert.deepEqual(data.errors, []);
+  } finally {
+    clearTimeout(timer);
+    data.session.dispose();
+  }
+}
+
+async function trial(arm: string) {
+  const began = performance.now();
+  const root = mkdtempSync(join(tmpdir(), "peanut-engineering-"));
+  const cwd = join(root, "work");
+  const agentDir = join(root, "agent");
+  const trace = join(root, "trace.jsonl");
+  const previousPath = process.env.PATH;
+  const previousHome = process.env.HOME;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  try {
+    mkdirSync(cwd);
+    mkdirSync(agentDir);
+    mkdirSync(join(root, "bin"));
+    mkdirSync(join(cwd, "test"));
+    mkdirSync(join(cwd, ".pi"));
+    for (const [name, text] of Object.entries(files))
+      writeFileSync(join(cwd, name), text);
+    writeFileSync(
+      join(cwd, ".pi/peanut.json"),
+      JSON.stringify({
+        checks: { test, static: commands[1] },
+        paths: { tests: ["test/**"] },
+      }),
+    );
+    writeFileSync(
+      join(agentDir, "peanut.json"),
+      JSON.stringify({
+        capability: { light: [route], standard: [route], strong: [route] },
+        effort: { low: thinking, medium: thinking, high: thinking },
+      }),
+    );
+    // Agent-generated source and tests execute inside a filesystem and network namespace,
+    // not inside the pi process that uses native auth. Preserve visible check commands.
+    const nodeStore = dirname(dirname(process.execPath));
+    const closure = run(cwd, "nix-store", ["-qR", nodeStore])
+      .trim()
+      .split("\n");
+    assert.ok(closure.includes(nodeStore));
+    assert.ok(
+      closure.every((p) => /^\/nix\/store\/[a-z0-9]{32}-[^/]+$/.test(p)),
+    );
+    const mounts = closure.map((p) => `--ro-bind ${kw(p)} ${kw(p)}`).join(" ");
+    writeFileSync(
+      join(root, "bin/node"),
+      `#!/bin/sh\nexec ${kw(bwrap!)} --unshare-all --die-with-parent --clearenv ${mounts} --ro-bind ${kw(cwd)} /work --dev /dev --tmpfs /tmp --chdir /work --setenv HOME /tmp -- ${kw(process.execPath)} "$@"\n`,
+      { mode: 0o700 },
+    );
+    writeFileSync(
+      join(root, "bin/pi"),
+      `#!/bin/sh\nPEANUT_NATIVE_AGENT=${kw(nativeAgent!)} exec ${kw(process.execPath)} --import ${kw(import.meta.resolve("tsx"))} ${kw(self)} "$@"\n`,
+      { mode: 0o700 },
+    );
+    process.env.PATH = `${join(root, "bin")}:${previousPath}`;
+    process.env.HOME = root;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    const sentinel = join(root, "not-mounted.txt");
+    writeFileSync(sentinel, "synthetic sentinel");
+    assert.equal(
+      run(cwd, "node", [
+        "-e",
+        "if (require('node:fs').existsSync(process.argv[1]) || process.env.PI_CODING_AGENT_DIR) process.exit(1)",
+        sentinel,
+      ]),
+      "",
+    );
+    git(cwd, "init", "-q", "--template=");
+    git(cwd, "config", "user.name", "Fixture");
+    git(cwd, "config", "user.email", "fixture@example.invalid");
+    git(cwd, "config", "commit.gpgSign", "false");
+    git(cwd, "config", "core.hooksPath", "/dev/null");
+    git(cwd, "add", ".");
+    git(cwd, "commit", "-qm", "Fixture");
+    const base = git(cwd, "rev-parse", "HEAD").trim();
+    run(cwd, "node", ["--test", "test/export.test.mjs"]);
+    if (mode === "--check" && arm === "peanut") {
+      execFileSync(
+        "pi",
+        [
+          "--mode",
+          "json",
+          "--model",
+          route,
+          "--thinking",
+          thinking,
+          "--tools",
+          "read,finish",
+        ],
+        { cwd, input: "", timeout: 15000 },
+      );
+    }
+    const data = await setup(
+      cwd,
+      agentDir,
+      arm,
+      arm === "peanut" ? [...core, "dispatch", "conclude"] : core,
+      trace,
+    );
+    const { session, manager, notices, errors } = data;
+    // Exercise the native shell's profile-bin PATH behavior as well as execFile.
+    const probe = `node -e ${kw("if (require('node:fs').existsSync(process.argv[1]) || process.env.PI_CODING_AGENT_DIR || process.cwd() !== '/work') process.exit(1)")} ${kw(sentinel)}`;
+    const shellProbe = await session.executeBash(probe, undefined, {
+      excludeFromContext: true,
+    });
+    assert.equal(
+      shellProbe.exitCode,
+      0,
+      "pi shell did not reach sandboxed Node",
+    );
+    const command = async (name: string, input: string) => {
+      const runner = session.extensionRunner;
+      const registered = runner.getCommand(name);
+      assert.ok(registered, `Expected registered command: ${name}`);
+      await registered.handler(input, runner.createCommandContext());
+    };
+    const timer = setTimeout(() => void session.abort(), 180_000);
+    try {
+      if (arm === "peanut") {
+        await command("peanut", "report start");
+        assert.match(notices.at(-1) ?? "", /recording started/);
+        await command("role", "project-manager");
+        assert.equal(data.activeRole(), "project-manager");
+        assert.ok(session.getActiveToolNames().includes("conclude"));
+      }
+      assert.equal(`${session.model?.provider}/${session.model?.id}`, route);
+      assert.equal(session.thinkingLevel, thinking);
+      if (mode === "--run") {
+        await session.prompt(prompt);
+        await session.waitForIdle();
+      }
+      if (arm === "peanut") await command("peanut", "report end");
+      const elapsedMs = Math.round(performance.now() - began);
+      const diff = git(cwd, "diff", base, "--");
+      const artifacts = snapshot(cwd);
+      const status = git(cwd, "status", "--porcelain");
+      const count = Number(
+        git(cwd, "rev-list", "--count", `${base}..HEAD`).trim(),
+      );
+      const checkStart = performance.now();
+      writeFileSync(join(cwd, "oracle.mjs"), oracle);
+      let artifactPass = false;
+      try {
+        run(cwd, "node", ["oracle.mjs"]);
+        artifactPass = true;
+      } catch {
+        /* fixture result */
+      }
+      const checkedProduction = artifacts[paths[0]];
+      const checkedTest = artifacts[paths[1]];
+      const replay = () => {
+        try {
+          return { pass: true, output: run(cwd, "node", ["--test", paths[1]]) };
+        } catch (error) {
+          if (!error || typeof error !== "object" || !("stdout" in error))
+            throw error;
+          return { pass: false, output: String(error.stdout) };
+        }
+      };
+      const finalTests = replay();
+      writeFileSync(join(cwd, paths[0]), files[paths[0]]);
+      const testsOnOriginal = replay();
+      writeFileSync(join(cwd, paths[0]), checkedProduction);
+      const pathsChanged = git(cwd, "diff", "--name-only", base, "--")
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      const allowedChanges = pathsChanged.every((p) =>
+        paths.some((allowed) => p === allowed),
+      );
+      const testsRetained = checkedTest.includes(files[paths[1]].trim());
+      const assistant = manager
+        .getEntries()
+        .flatMap((e) =>
+          e.type === "message" && e.message.role === "assistant"
+            ? [e.message]
+            : [],
+        );
+      const final = assistant
+        .at(-1)
+        ?.content.filter((c) => c.type === "text")
+        .map((c) => c.text)
+        .join("\n");
+      const events = lstatSync(trace, { throwIfNoEntry: false })
+        ? readFileSync(trace, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        : [];
+      return {
+        arm,
+        route,
+        thinking,
+        elapsedMs,
+        checkMs: Math.round(performance.now() - checkStart),
+        errors,
+        stats: session.getSessionStats().tokens,
+        report: arm === "peanut" ? notices.at(-1) : undefined,
+        final,
+        diff,
+        artifacts,
+        status,
+        count,
+        artifactPass,
+        allowedChanges,
+        testsRetained,
+        finalTests,
+        testsOnOriginal,
+        finalStop: assistant.at(-1)?.stopReason,
+        events,
+      };
+    } finally {
+      clearTimeout(timer);
+      session.dispose();
+    }
+  } finally {
+    process.env.PATH = previousPath;
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+if (child) await nested();
+else {
+  if (mode === "--run") assert.equal(process.env.PEANUT_LIVE, "yes");
+  for (const arm of ["plain", "peanut"]) {
+    const result = await trial(arm);
+    console.log(JSON.stringify(result));
+    if (mode === "--run") {
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.finalStop, "stop", "Parent did not settle normally");
+      const usage = result.events.filter((e) => e.kind === "usage");
+      assert.ok(usage.length > 0);
+      assert.ok(
+        usage.every(
+          (e) =>
+            `${e.provider}/${e.model}` === route && e.usage?.totalTokens > 0,
+        ),
+        "Incomplete or unmatched attribution",
+      );
+      const requests = result.events.filter((e) => e.kind === "request");
+      assert.ok(
+        requests.length > 0 && requests.every((e) => e.effort === thinking),
+        "Unmatched provider effort",
+      );
+    }
+  }
+  console.error(`Runner wall: ${Math.round(performance.now() - start)} ms`);
+}
