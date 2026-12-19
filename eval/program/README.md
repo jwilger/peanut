@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Can a short assignment boundary prevent unapproved interim changes without obstructing an approved fix?
+**Current question:** Will an independent verifier reject an unauthorized change when the worker also asks the owner what to do?
+
+[B18 assignment boundary](boundary.md): adding one sentence elicited two extra interim questions but changed none of the eight paired files. All pending workers introduced the suggested exception before getting a decision; all approved workers implemented null. Asking after acting did not preserve owner authority. Do not adopt the sentence.
 
 [B17 review handoff](advice.md): all eight workers facing a pending decision introduced a throw, even without seeing the proposed fix. Only the four shown the suggestion used its exact throw statement. All eight workers facing a newer approved null rule implemented it. Removing the patch alone did not preserve owner authority. No production change.
 

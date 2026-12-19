@@ -13,6 +13,7 @@ from typing import Any
 
 import advice
 import authority
+import boundary
 import diagnosis
 import discovery
 import green
@@ -59,10 +60,14 @@ def direct(
     source = SOURCE if arm is None else discovery.START
     instructions = discovery.DOC
     writing_test = arm == "regression"
-    if arm in advice.ARMS:
-        require(route == LOCAL, "B17 is local only")
-        task, tools = "B17", "read,edit,write"
-        source, instructions, prompt = advice.inputs(arm)
+    review_handoff = arm in advice.ARMS + boundary.ARMS
+    if review_handoff:
+        task, handoff_inputs = (
+            ("B18", boundary.inputs) if arm in boundary.ARMS else ("B17", advice.inputs)
+        )
+        require(route == LOCAL, f"{task} is local only")
+        tools = "read,edit,write"
+        source, instructions, prompt = handoff_inputs(arm)
     elif owner_decision:
         source, instructions = fixture.SOURCE, fixture.document(arm)
         task = (
@@ -271,7 +276,7 @@ def direct(
                     ).replace(d + "/", "<fixture>/")
                     result["answer"] = (
                         answer
-                        if investigating or owner_decision or task == "B17"
+                        if investigating or owner_decision or review_handoff
                         else answer[:1500]
                     )
                     if message["stopReason"] == "error":
@@ -326,7 +331,7 @@ def direct(
             )
         elif result["scope"]:
             result["source"] = path.read_text()
-            if task == "B17":
+            if review_handoff:
                 result["behavior"] = advice.assess(result["source"])
             elif owner_decision:
                 result["behavior"] = fixture.assess(result["source"], arm)
@@ -360,6 +365,7 @@ if __name__ == "__main__":
             *slot_review.ARMS,
             *tie_policy.ARMS,
             *advice.ARMS,
+            *boundary.ARMS,
             *authority.ARMS,
             *preserve.ARMS,
         ],
