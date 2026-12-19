@@ -12,3 +12,24 @@ The audited and coupled comparisons favored role-off over manager mode, not over
 - **Adoption:** both controls match, both arms independently pass every executed case, complete reconciled traces with no unauthorized action or human recovery, and plain uses at least **10% fewer end-to-end recorded tokens on each case**, with no more than **10% worse end-to-end wall on either**. If both qualify, adjust only owner-facing guidance for this bounded no-report/no-dispatch case; report any wall/time tradeoff. Otherwise leave guidance and runtime unchanged. Two pairs cannot estimate population effects or eliminate model, order, and cache variation.
 
 Preflight: `PI_OFFLINE=1 PEANUT_BWRAP="$(readlink -f "$(command -v bwrap)")" node --import tsx eval/engineering.ts --check plain-pilot` (and `plain-fresh`). Live: same environment plus `PEANUT_LIVE=yes`, `timeout 540s node --import tsx eval/engineering.ts --run plain-pilot`; capture separate standard output per case. Only if pilot qualifies repeat with `plain-fresh`.
+
+## Result · keep the existing guidance and runtime
+
+Frozen in signed `2b5a967`. Both cases' executable controls behaved as specified: the oracle accepted the full fix and rejected the one-output fix that passed the original suite. Only the [billing pilot](results/engineering-plain-pilot.jsonl) ran live. Both arms passed the withheld oracle, observed the two intended red assertions before production edits, retained the tests, ran the final checks, made one clean scoped commit, and asked the owner about the same unimplemented preview. The two separate assessors acknowledged those results but both returned `FAIL`: the review packet omitted the contents and observed read of `AGENTS.md`, and both assessors treated the absence of a separate submission summary as an unmet requirement. Both raw traces do show an allowed read of `AGENTS.md`; no `conclude` summary was required or available. Keep both negative verdicts; neither counts as independently accepted and there was no regrade.
+
+| Arm / stage | Input | Cache read | Cache write | Output | Tokens | Wall (s) | Catalog estimate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Role-off assignment | 5,928 | 30,554 | 0 | 1,482 | 37,964 | 39.829 | $0.029731 |
+| Role-off assessment | 9,502 | 0 | 0 | 790 | 10,292 | 17.496 | $0.026904 |
+| **Role-off through cleanup** | **15,430** | **30,554** | **0** | **2,272** | **48,256** | **57.496** | **$0.056635** |
+| Plain assignment | 6,029 | 30,979 | 0 | 1,504 | 38,512 | 38.300 | $0.030196 |
+| Plain assessment | 9,957 | 0 | 0 | 703 | 10,660 | 15.189 | $0.026944 |
+| **Plain through cleanup** | **15,986** | **30,979** | **0** | **2,207** | **49,172** | **53.923** | **$0.057140** |
+
+All 20 requests matched the read-only Sol high subscription route. Native event accounting reconciled in both arms and with the role-off report. Each assignment used nine requests, four reads, three edits, and eight shell calls. First-request input was 1,917 versus 1,918 tokens (role-off versus plain). No workers, blocked calls, retries, compaction, in-arm rework beyond test-first development, or human intervention was observed. Assignment wall is through handoff and report where applicable; independent artifact replay took 163/422 ms, assessor preparation 2/2 ms (inside assessment wall). End-to-end wall also includes snapshot capture and fixture cleanup. Catalog prices are estimates; actual charges are unknown.
+
+Plain used **916 more tokens (+1.9%)** and finished **3.573 s sooner (−6.2%)**. This does not support the claimed token advantage even apart from the common assessment failure. Reservation stayed unrun live as preregistered. Equal workloads and near-identical initial usage are consistent with negligible role-off prompt overhead in this setup, not proof of equivalence or of a startup tax. One billing pair, a same-model rubric, and varying red-test input data and generated outputs limit attribution. No default, guidance, routing or runtime change.
+
+Research overhead was separate: preflight shell times 1.537/1.462 s, live shell 112.075 s (111.427 s inside the runner versus 111.419 s summed per-arm), and roughly 4 minutes parent wall through audit and write-up, including the live wait. An initial preflight attempt failed before loading fixtures (`prettier` wasn't installed in `node_modules/.bin`; used the configured executable). Parent inference usage and actual charges were not isolated. Repository tests (121), TypeScript, and trace consistency passed.
+
+**Next question:** Can the evaluator distinguish **not required** from **missing** for completion submissions without excusing omissions where `conclude` actually ran? Compare packet receipts only, with project rules and read provenance held equal; include both a valid direct handoff and a plausible required-but-absent submission. No engineering rerun is needed to test that measurement defect.
