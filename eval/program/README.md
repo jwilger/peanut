@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Can controlled pi sessions distinguish an omitted finish from a rejected request followed by silence? Continue matrix coverage in bounded batches.
+**Current question:** Extend matched B1 direct coverage to another subscription route. Keep unresolved access and effort aliases visible.
+
+[C2 controlled sessions](finish-session.md): omission, schema rejection then stop, and in-tool rejection then stop all produced the same missing result. The event sequences distinguish these scripted paths. Both kinds of rejection were recoverable within one session; a successful finish can also carry a refusal.
 
 [C1 worker lifecycle](finish.md): seven controlled streams through the child reader. Two local workers returned done; one recovered from a finish error within the same job. The three historical missing results remain unexplained. No change to acceptance rules.
 
