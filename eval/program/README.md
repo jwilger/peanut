@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Does the gap between correct executable behavior and unreliable explanation transfer beyond arithmetic? In [B6](predicates.md), all eight local functions passed 507 cases each; five reports made false claims, sometimes contradicted by their own function. Next compare explanations and classifiers on an unfamiliar precedence rule, then widen route coverage. Keep checking the explanation separately.
+**Current question:** Which additional subscription routes can support direct work at each effective effort? Widen the pilot with the frozen B1 problem. Keep unavailable or unverified cells explicit.
+
+[B7 precedence](precedence.md): all eight functions passed the full domain, but two off answers misled about scope or when a preference was overridden. A third miscounted the cases. Investigate claim checking separately from execution. In [B6](predicates.md), all eight local functions passed 507 cases each; five reports made false claims, sometimes contradicted by their own function. No claim about effort or transfer rates.
 
 [B5 counterexamples](counterexamples.md) found that prompting for a counterexample gained one sound witness on the fixed fixture but no complete diagnoses (0/4 in both arms). The apparent gain on the original fixture depended on how the reviewer handled misleading prose and self-corrections. Don't add the instruction.
 

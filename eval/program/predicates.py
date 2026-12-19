@@ -18,6 +18,11 @@ def expected(n, c, fixed):
 
 
 def assess(answer, fixed, pairs=PAIRS):
+    flags = [[int(flag) for flag in expected(n, c, fixed)] for n, c in pairs]
+    return classify(answer, pairs, FIELDS, flags)
+
+
+def classify(answer, inputs, fields, flags):
     blocks = re.findall(
         r"```(?:javascript|js)?[ \t]*\n(.*?)```", answer, re.DOTALL | re.IGNORECASE
     )
@@ -25,12 +30,11 @@ def assess(answer, fixed, pairs=PAIRS):
         return "invalid-format"
     # grade compares integer vectors strictly. Map anything nonboolean to -1.
     probe = f"""import {{diagnose}} from './packing.mjs';
-const rows = {json.dumps(pairs)}.map(([n,c]) => {{
-  const result = diagnose(n,c);
-  return {json.dumps(FIELDS)}.map(k => result[k] === true ? 1 : result[k] === false ? 0 : -1);
+const rows = {json.dumps(inputs)}.map(args => {{
+  const result = diagnose(...args);
+  return {json.dumps(fields)}.map(k => result[k] === true ? 1 : result[k] === false ? 0 : -1);
 }});
 console.log(JSON.stringify([...rows, []]));"""
-    flags = [[int(flag) for flag in expected(n, c, fixed)] for n, c in pairs]
     return grade(blocks[0] + "\nexport {diagnose};", probe, [*flags, []])
 
 

@@ -13,6 +13,7 @@ from typing import Any
 
 import diagnosis
 import discovery
+import precedence
 import predicates
 from packing import PROMPT, SOURCE, TARGET, grade
 
@@ -31,10 +32,19 @@ def deadline(*_):
 
 def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     intervention = arm in ("plain", "counterexample")
-    investigating = intervention or arm in ("source", "trace", "predicate")
-    require(not fixed_pack or investigating, "Fixed packs require a diagnosis arm")
+    bulletin = arm in ("bulletin", "bulletin-or")
+    investigating = bulletin or intervention or arm in ("source", "trace", "predicate")
+    require(
+        not fixed_pack or (investigating and not bulletin),
+        "Fixed packs require a shipping diagnosis arm",
+    )
     source = SOURCE if arm is None else discovery.START
-    if investigating:
+    instructions = discovery.DOC
+    if bulletin:
+        source = precedence.FAULTY if arm == "bulletin-or" else precedence.SOURCE
+        instructions = precedence.DOC
+        task, tools, prompt = "B7", "read", precedence.QUESTION
+    elif investigating:
         if fixed_pack:
             source = diagnosis.FIXED_PACK
         tools = "read"
@@ -85,7 +95,7 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             result["arm"] = arm
             if intervention or arm == "predicate":
                 result["fixture"] = "fixed" if fixed_pack else "original"
-            doc.write_text(discovery.DOC)
+            doc.write_text(instructions)
         try:
             auth = json.loads(
                 subprocess.check_output(
@@ -233,7 +243,7 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             set(Path(d).iterdir()) == ({path} if arm is None else {path, doc})
             and (
                 arm is None
-                or (not doc.is_symlink() and doc.read_text() == discovery.DOC)
+                or (not doc.is_symlink() and doc.read_text() == instructions)
             )
             and not path.is_symlink()
             and path.is_file()
@@ -267,6 +277,8 @@ if __name__ == "__main__":
             "plain",
             "counterexample",
             "predicate",
+            "bulletin",
+            "bulletin-or",
         ],
     )
     parser.add_argument("--fixed-pack", action="store_true")
