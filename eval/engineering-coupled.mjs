@@ -2,7 +2,7 @@
 import { reviewStatus } from "./engineering-audited.mjs";
 
 /** @param {string} first @param {string} second @param {string} prompt @param {Record<string,string>} source @param {string} oracle @param {Record<string,[string,string]>} fix @param {string} requirements */
-function fixture(first, second, prompt, source, oracle, fix, requirements) {
+export function fixture(first, second, prompt, source, oracle, fix, requirements) {
   const paths = /** @type {const} */ ([
     first,
     "test/behavior.test.mjs",

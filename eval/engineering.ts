@@ -29,6 +29,7 @@ import * as initial from "./engineering-cases.mjs";
 import * as fresh from "./engineering-fresh.mjs";
 import * as audited from "./engineering-audited.mjs";
 import { coupled, coupledFresh } from "./engineering-coupled.mjs";
+import { effortFresh, effortPilot } from "./engineering-effort.mjs";
 import {
   checkReplay,
   replayPrompt,
@@ -69,13 +70,22 @@ assert.ok(child || mode === "--check" || mode === "--run");
 const caseName =
   (child ? process.env.PEANUT_ENGINEERING_CASE : args[0]) ?? "initial";
 const sliceCase = caseName === "slice-pilot" || caseName === "slice-fresh";
+const effortCase = caseName === "effort-pilot" || caseName === "effort-fresh";
 const noDispatch =
-  sliceCase || caseName === "plain-pilot" || caseName === "plain-fresh";
-const coupledCase = ["coupled", "plain-pilot", "slice-pilot"].includes(caseName)
-  ? coupled
-  : ["coupled-fresh", "plain-fresh", "slice-fresh"].includes(caseName)
-    ? coupledFresh
-    : undefined;
+  effortCase ||
+  sliceCase ||
+  caseName === "plain-pilot" ||
+  caseName === "plain-fresh";
+const coupledCase =
+  caseName === "effort-pilot"
+    ? effortPilot
+    : caseName === "effort-fresh"
+      ? effortFresh
+      : ["coupled", "plain-pilot", "slice-pilot"].includes(caseName)
+        ? coupled
+        : ["coupled-fresh", "plain-fresh", "slice-fresh"].includes(caseName)
+          ? coupledFresh
+          : undefined;
 const auditedCase = caseName === "audited" || coupledCase !== undefined;
 const replayCase = caseName === "submission" || caseName === "submission-fresh";
 const applicabilityCase =
@@ -95,6 +105,7 @@ const { commands, files, paths, rules, prompt, oracle, test, check } =
   coupledCase ??
   (caseName === "audited" ? audited : caseName === "fresh" ? fresh : initial);
 const productionPaths = paths.filter((_, i) => i !== 1);
+const allowedCommands: readonly string[] = commands;
 const fixedContract =
   "The shared contract is fixed. Keep both outputs independently implemented; do not introduce cross-output APIs or shared files.";
 assert.equal(process.env.PI_OFFLINE, "1");
@@ -192,6 +203,7 @@ async function setup(
   arm: string,
   tools: string[],
   trace: string,
+  effort: "medium" | "high" = thinking,
 ) {
   const notices: string[] = [];
   const errors: string[] = [];
@@ -303,7 +315,7 @@ async function setup(
         (name === "delegate_slice" && arm === "delegated" && !sliceStarted) ||
         (name === "bash" &&
           arm !== "slice-worker" &&
-          commands.includes(command)) ||
+          allowedCommands.includes(command)) ||
         (name === "dispatch" &&
           !noDispatch &&
           (arm === "peanut" || arm === "direct")) ||
@@ -351,7 +363,7 @@ async function setup(
     agentDir,
     modelRuntime: runtime,
     model,
-    thinkingLevel: thinking,
+    thinkingLevel: effort,
     settingsManager: settings,
     resourceLoader: loader,
     sessionManager: manager,
@@ -437,7 +449,7 @@ async function nested() {
   }
 }
 
-async function trial(arm: string) {
+async function trial(arm: string, effort: "medium" | "high" = thinking) {
   const began = performance.now();
   const root = mkdtempSync(join(tmpdir(), "peanut-engineering-"));
   const cwd = join(root, "work");
@@ -564,6 +576,7 @@ async function trial(arm: string) {
             ? [...core, "dispatch"]
             : core,
       trace,
+      effort,
     );
     const { session, manager, notices, errors } = data;
     // Exercise the native shell's profile-bin PATH behavior as well as execFile.
@@ -614,7 +627,7 @@ async function trial(arm: string) {
           ).sort(),
         );
       assert.equal(`${session.model?.provider}/${session.model?.id}`, route);
-      assert.equal(session.thinkingLevel, thinking);
+      assert.equal(session.thinkingLevel, effort);
       if (mode === "--run") {
         const assignment = !sliceCase
           ? prompt
@@ -688,7 +701,7 @@ async function trial(arm: string) {
       return {
         arm,
         route,
-        thinking,
+        thinking: effort,
         elapsedMs,
         assignmentThroughReplayMs: Math.round(performance.now() - began),
         checkMs: Math.round(performance.now() - checkStart),
@@ -1045,9 +1058,21 @@ else {
                 : caseName === "fresh"
                   ? ["peanut", "direct"]
                   : ["plain", "peanut"];
-  for (const arm of arms) {
+  const treatments = effortCase
+    ? (caseName === "effort-pilot"
+        ? ["high", "medium"]
+        : ["medium", "high"]
+      ).map(
+        (effort) =>
+          ({
+            arm: "direct",
+            effort: effort === "medium" ? effort : thinking,
+          }) as const,
+      )
+    : arms.map((arm) => ({ arm, effort: thinking }));
+  for (const { arm, effort } of treatments) {
     const armStart = performance.now();
-    const result = await trial(arm);
+    const result = await trial(arm, effort);
     console.log(JSON.stringify(result));
     if (mode === "--check" && auditedCase) {
       assert.equal((await assessOutcome(result)).prepared, true);
@@ -1066,7 +1091,7 @@ else {
       );
       const requests = result.events.filter((e) => e.kind === "request");
       assert.ok(
-        requests.length > 0 && requests.every((e) => e.effort === thinking),
+        requests.length > 0 && requests.every((e) => e.effort === effort),
         "Unmatched provider effort",
       );
       if (auditedCase) {
@@ -1110,6 +1135,7 @@ else {
         console.log(
           JSON.stringify({
             assessmentFor: arm,
+            ...(effortCase ? { assignmentEffort: effort } : {}),
             ...review,
             reconciled,
             ...(sliceCase ? { slicePass, workerTokens } : {}),
