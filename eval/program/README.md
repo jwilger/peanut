@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Does showing an actual test result improve a handoff more than asking for a second look? Compare claims about working and faulty implementations, not just failing tests. Continue widening the B1 matrix in bounded batches.
+**Current question:** How much of the B1 matrix is usable through ChatGPT sign-in, including routes with off? Next, test transfer of the B9 result when a green suite can miss a defect.
+
+[B9 fresh handoff review](handoff.md): with or without independent TAP counts, local readers got all eight final verdicts and failing input sets right. The worker's tests named the defect. Whole-answer accuracy was less reliable (4/8 blind, 5/8 with counts; two gains and a loss). No case to require extra review from this comparison.
 
 [B8 regression writing](regression.md): all 14 suites caught the reported problem and three related defects without rejecting either valid implementation. Three local workers nevertheless misreported the old behavior. A sound test and a sound explanation are distinct outcomes. No change to policy.
 

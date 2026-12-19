@@ -1,5 +1,6 @@
 """B8: inspect the worker's tests before isolated replay on six implementations."""
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -23,7 +24,7 @@ VARIANTS = {
 }
 
 
-def observe(test, implementation):
+def run_suite(test, implementation):
     binary = shutil.which("node")
     if not binary:
         raise RuntimeError("Node required")
@@ -61,12 +62,32 @@ def observe(test, implementation):
                 timeout=5,
             )
         except subprocess.TimeoutExpired:
-            return "timeout"
-        if not result.returncode:
-            return "green"
-        if result.returncode == 1 and b"code: 'ERR_ASSERTION'" in result.stdout:
-            return "red"
-        return "error"
+            return None
+        return result
+
+
+def counts(test, implementation):
+    result = run_suite(test, implementation)
+    if result is None:
+        raise RuntimeError("Timed out")
+    fields = re.findall(rb"^# (tests|pass|fail) (\d+)$", result.stdout, re.MULTILINE)
+    if [key for key, _ in fields] != [b"tests", b"pass", b"fail"]:
+        raise RuntimeError("Unexpected TAP summary")
+    total, passed, failed = (int(value) for _, value in fields)
+    if total != passed + failed or result.returncode != int(failed > 0):
+        raise RuntimeError("Inconsistent TAP result")
+    return total, passed, failed
+
+
+def observe(test, implementation):
+    result = run_suite(test, implementation)
+    if result is None:
+        return "timeout"
+    if not result.returncode:
+        return "green"
+    if result.returncode == 1 and b"code: 'ERR_ASSERTION'" in result.stdout:
+        return "red"
+    return "error"
 
 
 def grade(test):

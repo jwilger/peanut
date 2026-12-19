@@ -13,6 +13,7 @@ from typing import Any
 
 import diagnosis
 import discovery
+import handoff
 import precedence
 import predicates
 import regression
@@ -34,9 +35,12 @@ def deadline(*_):
 def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     intervention = arm in ("plain", "counterexample")
     bulletin = arm in ("bulletin", "bulletin-or")
-    investigating = bulletin or intervention or arm in ("source", "trace", "predicate")
+    reviewing = arm in handoff.ARMS
+    investigating = (
+        reviewing or bulletin or intervention or arm in ("source", "trace", "predicate")
+    )
     require(
-        not fixed_pack or (investigating and not bulletin),
+        not fixed_pack or (investigating and not bulletin and not reviewing),
         "Fixed packs require a shipping diagnosis arm",
     )
     source = SOURCE if arm is None else discovery.START
@@ -45,6 +49,9 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     if writing_test:
         task, tools, prompt = "B8", "edit,write", regression.PROMPT
         source = ""
+    elif reviewing:
+        task, tools, prompt = "B9", "", handoff.prompt(arm)
+        source = instructions = ""
     elif bulletin:
         source = precedence.FAULTY if arm == "bulletin-or" else precedence.SOURCE
         instructions = precedence.DOC
@@ -136,8 +143,7 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             "--no-mcp",
             "--no-context-files",
             "--no-prompt-templates",
-            "--tools",
-            tools,
+            *(["--tools", tools] if tools else ["--no-tools"]),
             "-e",
             str(HERE / "guard.ts"),
             "--model",
@@ -266,7 +272,7 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             result["scope"] = (
                 result["scope"]
                 and path.read_bytes() == source.encode()
-                and all(tool == "read" for tool, _ in result["tools"])
+                and all(not reviewing and tool == "read" for tool, _ in result["tools"])
             )
         elif result["scope"]:
             result["source"] = path.read_text()
@@ -294,6 +300,7 @@ if __name__ == "__main__":
             "bulletin",
             "bulletin-or",
             "regression",
+            *handoff.ARMS,
         ],
     )
     parser.add_argument("--fixed-pack", action="store_true")
