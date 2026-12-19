@@ -31,7 +31,7 @@ PROBE = f"""import {{ crates, label }} from './packing.mjs';
 console.log(JSON.stringify([{json.dumps(CASES)}.map(([n,c])=>crates(n,c)),[label(0),label('blue 7')]]))"""
 
 
-def grade(source):
+def grade(source, probe=PROBE, expected=EXPECTED):
     binary = shutil.which("node")
     if not binary:
         raise RuntimeError("Node required for isolated grading")
@@ -62,7 +62,7 @@ def grade(source):
                     "--max-old-space-size=64",
                     "--input-type=module",
                     "-e",
-                    PROBE,
+                    probe,
                 ],
                 capture_output=True,
                 check=False,
@@ -71,7 +71,9 @@ def grade(source):
             if run.returncode:
                 return "guest-error"
             actual = json.loads(run.stdout)
-            if actual == EXPECTED and all(type(n) is int for n in actual[0]):
+            if actual == expected and all(
+                type(n) is int for row in actual[:-1] for n in row
+            ):
                 return "pass"
             return "wrong-output"
         except (ValueError, subprocess.TimeoutExpired):

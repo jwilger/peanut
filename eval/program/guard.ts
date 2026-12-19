@@ -1,19 +1,35 @@
-// B1 measurement and fixture confinement only. No system prompt or tool changes.
+// Direct observations: fixture confinement and measurement, no prompt changes.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { resolve } from "node:path";
 import { lstatSync } from "node:fs";
 
 export default function guard(pi: ExtensionAPI) {
   pi.on("tool_call", (event, ctx) => {
-    const path = resolve(ctx.cwd, "packing.mjs");
-    if (
-      (event.toolName !== "edit" && event.toolName !== "write") ||
-      typeof event.input.path !== "string" ||
-      !["packing.mjs", "./packing.mjs", path].includes(event.input.path) ||
-      !lstatSync(path, { throwIfNoEntry: false })?.isFile()
-    ) {
-      return { block: true, reason: "Only packing.mjs may be edited." };
+    const { toolName, input } = event;
+    if (toolName !== "read" && toolName !== "edit" && toolName !== "write")
+      return { block: true, reason: "Only fixture file tools are available." };
+    const files =
+      toolName === "read" ? ["packing.mjs", "README.md"] : ["packing.mjs"];
+    for (const name of files) {
+      const path = resolve(ctx.cwd, name);
+      if (
+        typeof input.path === "string" &&
+        [name, `./${name}`, path].includes(input.path) &&
+        lstatSync(path, { throwIfNoEntry: false })?.isFile()
+      ) {
+        const target = name === "README.md" ? "doc" : "source";
+        const spelling = input.path === path ? "absolute" : "relative";
+        process.stderr.write(
+          `packing-path:${toolName}:${target}:${spelling}\n`,
+        );
+        return;
+      }
     }
+    process.stderr.write(`packing-path:${toolName}:blocked:other\n`);
+    return {
+      block: true,
+      reason: "Only fixture files may be read; only packing.mjs may be edited.",
+    };
   });
   pi.on("before_provider_request", (event) => {
     const body = event.payload as {

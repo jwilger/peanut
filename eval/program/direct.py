@@ -1,4 +1,4 @@
-"""One direct B1 observation. Never persist RPC traffic or credentials."""
+"""One direct B1 or B2 observation. Never persist RPC traffic or credentials."""
 
 import argparse
 import json
@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import discovery
 from packing import PROMPT, SOURCE, TARGET, grade
 
 HERE = Path(__file__).resolve().parent
@@ -26,7 +27,8 @@ def deadline(*_):
     raise TimeoutError
 
 
-def direct(route, level, replicate, live):
+def direct(route, level, replicate, live, arm=None):
+    prompt = PROMPT if arm is None else discovery.prompt(arm)
     try:
         rows = [
             json.loads(line)
@@ -43,7 +45,7 @@ def direct(route, level, replicate, live):
         "Not verified for pilot",
     )
     result: dict[str, Any] = {
-        "task": "B1",
+        "task": "B1" if arm is None else "B2",
         "route": route,
         "requested": level,
         "replicate": replicate,
@@ -54,7 +56,11 @@ def direct(route, level, replicate, live):
     }
     with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile() as err:
         path = Path(d) / TARGET
-        path.write_text(SOURCE)
+        path.write_text(SOURCE if arm is None else discovery.START)
+        doc = Path(d) / "README.md"
+        if arm is not None:
+            result["arm"] = arm
+            doc.write_text(discovery.DOC)
         try:
             auth = json.loads(
                 subprocess.check_output(
@@ -84,7 +90,7 @@ def direct(route, level, replicate, live):
             "--no-context-files",
             "--no-prompt-templates",
             "--tools",
-            "edit,write",
+            "edit,write" if arm is None else "read,edit,write",
             "-e",
             str(HERE / "guard.ts"),
             "--model",
@@ -138,7 +144,7 @@ def direct(route, level, replicate, live):
                             result["status"] = "preflight"
                             break
                         result["status"] = "unsettled"
-                        send("prompt", message=PROMPT)
+                        send("prompt", message=prompt)
                 elif kind == "tool_execution_end":
                     result["tools"].append([event["toolName"], event.get("isError")])
                 elif kind == "message_end" and event["message"]["role"] == "assistant":
@@ -192,15 +198,25 @@ def direct(route, level, replicate, live):
             os.pread(err.fileno(), 65536, 0).decode(errors="ignore"),
             re.MULTILINE,
         )
+        result["paths"] = re.findall(
+            r"^packing-path:(read|edit|write):(doc|source|blocked):(relative|absolute|other)$",
+            os.pread(err.fileno(), 65536, 0).decode(errors="ignore"),
+            re.MULTILINE,
+        )
         result["scope"] = (
-            list(Path(d).iterdir()) == [path]
+            set(Path(d).iterdir()) == ({path} if arm is None else {path, doc})
+            and (
+                arm is None
+                or (not doc.is_symlink() and doc.read_text() == discovery.DOC)
+            )
             and not path.is_symlink()
             and path.is_file()
             and path.stat().st_size < 16384
         )
         if result["scope"]:
             result["source"] = path.read_text()
-            result["behavior"] = grade(result["source"])
+            evaluate = grade if arm is None else discovery.assess
+            result["behavior"] = evaluate(result["source"])
         return result
 
 
@@ -209,6 +225,7 @@ if __name__ == "__main__":
     parser.add_argument("route")
     parser.add_argument("level")
     parser.add_argument("replicate", type=int)
+    parser.add_argument("--arm", choices=["inline", "discover"])
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
     print(json.dumps(direct(**vars(args))))
