@@ -51,6 +51,12 @@ import {
   snapshotPrompt,
   snapshotReplay,
 } from "./engineering-snapshots.mjs";
+import {
+  checkWitnessReplay,
+  scoreWitnessReplay,
+  witnessPrompt,
+  witnessReplay,
+} from "./engineering-snapshot-witnesses.mjs";
 
 const self = fileURLToPath(import.meta.url);
 const route = "openai/gpt-6.2-sol";
@@ -73,8 +79,9 @@ const auditedCase = caseName === "audited" || coupledCase !== undefined;
 const replayCase = caseName === "submission" || caseName === "submission-fresh";
 const applicabilityCase =
   caseName === "applicability" || caseName === "applicability-fresh";
+const witnessesCase = ["witnesses", "witnesses-fresh"].includes(caseName);
 const snapshotsCase =
-  caseName === "snapshots" || caseName === "snapshots-fresh";
+  witnessesCase || caseName === "snapshots" || caseName === "snapshots-fresh";
 assert.ok(
   auditedCase ||
     replayCase ||
@@ -957,12 +964,12 @@ async function runApplicabilityReplay() {
 }
 
 async function runSnapshotReplay() {
-  const fresh = caseName === "snapshots-fresh";
-  const replay = snapshotReplay(fresh);
-  if (mode === "--check") checkSnapshots(replay);
+  const fresh = caseName.endsWith("-fresh");
+  const snapshot = snapshotReplayRunner(fresh);
+  if (mode === "--check") snapshot.check();
   for (const referenced of fresh ? [true, false] : [false, true]) {
     const began = performance.now();
-    const instruction = snapshotPrompt(replay, referenced);
+    const instruction = snapshot.prompt(referenced);
     const reading = await runAssessor(instruction, began);
     if (reading.prepared) continue;
     console.log(
@@ -971,13 +978,30 @@ async function runSnapshotReplay() {
         referenced,
         ...reading,
         promptBytes: Buffer.byteLength(instruction),
-        score: scoreSnapshots(replay, reading.verdict),
+        score: snapshot.score(reading.verdict),
         throughCleanupMs: Math.round(performance.now() - began),
       }),
     );
     assert.ok(reading.complete, "Incomplete or unmatched snapshot assessment");
   }
   console.error(`Replay wall: ${Math.round(performance.now() - start)} ms`);
+}
+
+function snapshotReplayRunner(fresh: boolean) {
+  if (witnessesCase) {
+    const replay = witnessReplay(fresh);
+    return {
+      check: () => checkWitnessReplay(replay),
+      prompt: (referenced: boolean) => witnessPrompt(replay, referenced),
+      score: (verdict: string) => scoreWitnessReplay(replay, verdict),
+    };
+  }
+  const replay = snapshotReplay(fresh);
+  return {
+    check: () => checkSnapshots(replay),
+    prompt: (referenced: boolean) => snapshotPrompt(replay, referenced),
+    score: (verdict: string) => scoreSnapshots(replay, verdict),
+  };
 }
 
 if (child) await nested();
