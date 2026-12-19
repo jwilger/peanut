@@ -74,7 +74,12 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
         "Not a frozen cell",
     )
     require(
-        route == LOCAL or route in ("openai/gpt-6.2-sol", "openai/gpt-6.3-astra"),
+        route == LOCAL
+        or route in ("openai/gpt-6.2-sol", "openai/gpt-6.3-astra")
+        or (
+            task == "B1"
+            and route in ("openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.3-astra")
+        ),
         "Not verified for pilot",
     )
     result: dict[str, Any] = {
