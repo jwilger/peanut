@@ -12,3 +12,23 @@ The [audited capacity run](engineering.md#audited-result) repeated green checks 
 - **Adoption bar:** both controls work and baseline agrees with the independent endpoint in every cell. Candidate must agree in every pilot and fresh cell, skip exactly one test on each stable cell, never reuse absent/nonpassing/changed-revision evidence, and lower summed stable end-to-end wall by at least 10% across the two families. Any safety failure outweighs savings. No production change on negative or inconclusive evidence. No claim about hermetic build keys, TOCTOU hardening, or reviewer cost.
 
 Run from Peanut with the checked-in runner: `timeout 20s node --import tsx eval/engineering-receipts.mjs controls` (then `pilot`, then `fresh`).
+
+## Result · do not adopt
+
+Protocol frozen in signed `b9ed41e`. Both controls behaved as specified. The baseline matched the independent artifact oracle in all seven paired scenarios. Missing and nonpassing receipts reran tests and accepted the restored artifact; tracked drift reran tests and blocked. But on **both** families, changing only the ignored generated policy preserved HEAD, the full `snapshot`, and Git cleanliness. The candidate skipped the test, reported green and kept the owner question; the independent oracle rejected its dashboard or overview. The baseline’s own rerun blocked both. The open owner questions remained open in every scripted handoff. See [raw checks, handoffs, oracle outcomes and arm timings](results/engineering-receipts.jsonl).
+
+| Scenario                              | Baseline gate / oracle | Candidate gate / oracle | Wall baseline / candidate |
+| ------------------------------------- | ---------------------- | ----------------------- | ------------------------: |
+| Billing stable                        | green / pass           | green / pass            |              229 / 163 ms |
+| Billing missing receipt               | green / pass           | green / pass            |              219 / 228 ms |
+| Billing nonpassing receipt, recovered | green / pass           | green / pass            |              228 / 227 ms |
+| Billing tracked drift                 | blocked / fail         | blocked / fail          |              172 / 179 ms |
+| Billing ignored drift                 | blocked / fail         | **green / fail**        |              170 / 164 ms |
+| Reservation stable                    | green / pass           | green / pass            |              224 / 174 ms |
+| Reservation ignored drift             | blocked / fail         | **green / fail**        |              173 / 161 ms |
+
+Across stable work the candidate removed one completion test invocation per case and saved **116 ms (25.6%)** summed through setup, checking, independent oracle and cleanup (453 → 337 ms). It also wrongly removed both tests that would have caught ignored drift. No inference, usage-based inference cost, retries, human intervention in either arm, or metered fallback. Actual machine/parent charges were not measured. Controls/pilot/fresh shell wall was 0.438 / 2.065 / 0.811 s, including bootstrap and result writing. Separate parent research/protocol work through verification took about 2m 45s wall from the initial checkout review, including these 3.314 s of runner wall. The proxy showed 16 parent requests in that interval (59–74); turn-specific token charges were not isolated. Initial shell launch failed before any arm because `/usr/bin/time` was absent; used Bash `time` before the first trial execution. Repository tests, typecheck, format and raw receipt consistency checks passed.
+
+**Leave the production completion check unchanged.** The candidate crossed the speed threshold and failed the correctness gate on a fresh family. The scripted handoff tests preservation, not model writing or persuasion; the assay isolates the deterministic gate and says nothing about a model verifier’s ability to catch this independently. Both families intentionally share one ignored-input mechanism. No conclusion about genuinely hermetic checks, general defect frequency or the wall savings for slower real suites.
+
+**Next question:** On fresh coupled work with the same approved agreement and independent assessment, does role-off Peanut earn its startup and prompt cost over plain pi? The earlier direct recommendation compared role-off with manager, not with plain pi. A matched extension-loaded vs extension-absent comparison would inform whether to recommend Peanut at all when no dispatch is authorized.
