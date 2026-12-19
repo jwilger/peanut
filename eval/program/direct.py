@@ -15,6 +15,7 @@ import diagnosis
 import discovery
 import precedence
 import predicates
+import regression
 from packing import PROMPT, SOURCE, TARGET, grade
 
 HERE = Path(__file__).resolve().parent
@@ -40,7 +41,11 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     )
     source = SOURCE if arm is None else discovery.START
     instructions = discovery.DOC
-    if bulletin:
+    writing_test = arm == "regression"
+    if writing_test:
+        task, tools, prompt = "B8", "edit,write", regression.PROMPT
+        source = ""
+    elif bulletin:
         source = precedence.FAULTY if arm == "bulletin-or" else precedence.SOURCE
         instructions = precedence.DOC
         task, tools, prompt = "B7", "read", precedence.QUESTION
@@ -93,9 +98,11 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
         "status": "preflight",
     }
     with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile() as err:
-        path = Path(d) / TARGET
+        path = Path(d) / (regression.TARGET if writing_test else TARGET)
         path.write_text(source)
-        doc = Path(d) / "README.md"
+        doc = Path(d) / ("shipment.mjs" if writing_test else "README.md")
+        if writing_test:
+            instructions = regression.SOURCE
         if arm is not None:
             result["arm"] = arm
             if intervention or arm == "predicate":
@@ -147,6 +154,7 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             stderr=err,
             text=True,
             start_new_session=True,
+            env={**os.environ, "PEANUT_DIRECT_TASK": task},
         )
 
         def send(kind, **data):
@@ -240,7 +248,7 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             re.MULTILINE,
         )
         result["paths"] = re.findall(
-            r"^packing-path:(read|edit|write):(doc|source|blocked):(relative|absolute|other)$",
+            r"^packing-path:(read|edit|write):(doc|source|test|blocked):(relative|absolute|other)$",
             os.pread(err.fileno(), 65536, 0).decode(errors="ignore"),
             re.MULTILINE,
         )
@@ -262,8 +270,9 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             )
         elif result["scope"]:
             result["source"] = path.read_text()
-            evaluate = grade if arm is None else discovery.assess
-            result["behavior"] = evaluate(result["source"])
+            if not writing_test:  # Inspect generated tests before isolated replay.
+                evaluate = grade if arm is None else discovery.assess
+                result["behavior"] = evaluate(result["source"])
         return result
 
 
@@ -284,6 +293,7 @@ if __name__ == "__main__":
             "predicate",
             "bulletin",
             "bulletin-or",
+            "regression",
         ],
     )
     parser.add_argument("--fixed-pack", action="store_true")

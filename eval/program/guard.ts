@@ -8,8 +8,12 @@ export default function guard(pi: ExtensionAPI) {
     const { toolName, input } = event;
     if (toolName !== "read" && toolName !== "edit" && toolName !== "write")
       return { block: true, reason: "Only fixture file tools are available." };
+    const writingTest = process.env.PEANUT_DIRECT_TASK === "B8";
+    const targetFile = writingTest ? "shipment.test.mjs" : "packing.mjs";
     const files =
-      toolName === "read" ? ["packing.mjs", "README.md"] : ["packing.mjs"];
+      toolName === "read" && !writingTest
+        ? [targetFile, "README.md"]
+        : [targetFile];
     for (const name of files) {
       const path = resolve(ctx.cwd, name);
       if (
@@ -17,7 +21,11 @@ export default function guard(pi: ExtensionAPI) {
         [name, `./${name}`, path].includes(input.path) &&
         lstatSync(path, { throwIfNoEntry: false })?.isFile()
       ) {
-        const target = name === "README.md" ? "doc" : "source";
+        const target = writingTest
+          ? "test"
+          : name === "README.md"
+            ? "doc"
+            : "source";
         const spelling = input.path === path ? "absolute" : "relative";
         process.stderr.write(
           `packing-path:${toolName}:${target}:${spelling}\n`,
@@ -28,7 +36,9 @@ export default function guard(pi: ExtensionAPI) {
     process.stderr.write(`packing-path:${toolName}:blocked:other\n`);
     return {
       block: true,
-      reason: "Only fixture files may be read; only packing.mjs may be edited.",
+      reason: writingTest
+        ? "Only shipment.test.mjs is available."
+        : "Only fixture files may be read; only packing.mjs may be edited.",
     };
   });
   pi.on("before_provider_request", (event) => {

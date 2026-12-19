@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Does a correct mechanical edit predict a useful regression test? Freeze a separate public-boundary problem, calibrate against plausible failures and vary the implementation without changing the contract. Continue widening the B1 matrix in bounded batches.
+**Current question:** Does showing an actual test result improve a handoff more than asking for a second look? Compare claims about working and faulty implementations, not just failing tests. Continue widening the B1 matrix in bounded batches.
+
+[B8 regression writing](regression.md): all 14 suites caught the reported problem and three related defects without rejecting either valid implementation. Three local workers nevertheless misreported the old behavior. A sound test and a sound explanation are distinct outcomes. No change to policy.
 
 [Codex B1](codex.md): 12/12 artifacts and reports passed. Six effective pi labels per route produced only five outgoing effort settings; minimal and low both sent low. This distinguishes interface coverage from distinct experimental treatments, not actual server compute.
 
