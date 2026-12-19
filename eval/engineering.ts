@@ -30,6 +30,7 @@ import * as fresh from "./engineering-fresh.mjs";
 import * as audited from "./engineering-audited.mjs";
 import { coupled, coupledFresh } from "./engineering-coupled.mjs";
 import { effortFresh, effortPilot } from "./engineering-effort.mjs";
+import { exampleFresh, examplePilot } from "./engineering-examples.mjs";
 import {
   checkReplay,
   replayPrompt,
@@ -71,13 +72,21 @@ const caseName =
   (child ? process.env.PEANUT_ENGINEERING_CASE : args[0]) ?? "initial";
 const sliceCase = caseName === "slice-pilot" || caseName === "slice-fresh";
 const effortCase = caseName === "effort-pilot" || caseName === "effort-fresh";
+const exampleCase =
+  caseName === "example-pilot"
+    ? examplePilot
+    : caseName === "example-fresh"
+      ? exampleFresh
+      : undefined;
 const noDispatch =
+  exampleCase !== undefined ||
   effortCase ||
   sliceCase ||
   caseName === "plain-pilot" ||
   caseName === "plain-fresh";
 const coupledCase =
-  caseName === "effort-pilot"
+  exampleCase ??
+  (caseName === "effort-pilot"
     ? effortPilot
     : caseName === "effort-fresh"
       ? effortFresh
@@ -85,7 +94,7 @@ const coupledCase =
         ? coupled
         : ["coupled-fresh", "plain-fresh", "slice-fresh"].includes(caseName)
           ? coupledFresh
-          : undefined;
+          : undefined);
 const auditedCase = caseName === "audited" || coupledCase !== undefined;
 const replayCase = caseName === "submission" || caseName === "submission-fresh";
 const applicabilityCase =
@@ -307,7 +316,7 @@ async function setup(
           : "";
       const writable =
         arm === "slice-worker"
-          ? [paths[2]]
+          ? paths.slice(2, 3)
           : arm === "delegated"
             ? paths.slice(0, 2)
             : paths;
@@ -449,7 +458,11 @@ async function nested() {
   }
 }
 
-async function trial(arm: string, effort: "medium" | "high" = thinking) {
+async function trial(
+  arm: string,
+  effort: "medium" | "high" = thinking,
+  boundaryExample?: string,
+) {
   const began = performance.now();
   const root = mkdtempSync(join(tmpdir(), "peanut-engineering-"));
   const cwd = join(root, "work");
@@ -632,7 +645,11 @@ async function trial(arm: string, effort: "medium" | "high" = thinking) {
         const assignment = !sliceCase
           ? prompt
           : `${prompt}\n${fixedContract} ${arm === "delegated" ? `After observing red for both, use delegate_slice exactly once for ${paths[2]}; you own ${paths[0]}, both regressions, the final integration checks, commit and owner handoff.` : "Work directly on both outputs, their regressions, final integration checks, commit and owner handoff."}`;
-        await session.prompt(assignment);
+        await session.prompt(
+          boundaryExample === undefined
+            ? assignment
+            : `${assignment}\n\n${boundaryExample}`,
+        );
         await session.waitForIdle();
       }
       if (arm !== "plain") await command("peanut", "report end");
@@ -702,6 +719,9 @@ async function trial(arm: string, effort: "medium" | "high" = thinking) {
         arm,
         route,
         thinking: effort,
+        ...(exampleCase
+          ? { suppliedExample: boundaryExample !== undefined }
+          : {}),
         elapsedMs,
         assignmentThroughReplayMs: Math.round(performance.now() - began),
         checkMs: Math.round(performance.now() - checkStart),
@@ -1058,21 +1078,34 @@ else {
                 : caseName === "fresh"
                   ? ["peanut", "direct"]
                   : ["plain", "peanut"];
-  const treatments = effortCase
-    ? (caseName === "effort-pilot"
-        ? ["high", "medium"]
-        : ["medium", "high"]
-      ).map(
-        (effort) =>
-          ({
-            arm: "direct",
-            effort: effort === "medium" ? effort : thinking,
-          }) as const,
-      )
-    : arms.map((arm) => ({ arm, effort: thinking }));
-  for (const { arm, effort } of treatments) {
+  const treatments: {
+    arm: string;
+    effort: "medium" | "high";
+    boundaryExample?: string;
+  }[] = exampleCase
+    ? (caseName === "example-pilot"
+        ? [undefined, exampleCase.example]
+        : [exampleCase.example, undefined]
+      ).map((boundaryExample) => ({
+        arm: "direct",
+        effort: thinking,
+        boundaryExample,
+      }))
+    : effortCase
+      ? (caseName === "effort-pilot"
+          ? ["high", "medium"]
+          : ["medium", "high"]
+        ).map(
+          (effort) =>
+            ({
+              arm: "direct",
+              effort: effort === "medium" ? effort : thinking,
+            }) as const,
+        )
+      : arms.map((arm) => ({ arm, effort: thinking }));
+  for (const { arm, effort, boundaryExample } of treatments) {
     const armStart = performance.now();
-    const result = await trial(arm, effort);
+    const result = await trial(arm, effort, boundaryExample);
     console.log(JSON.stringify(result));
     if (mode === "--check" && auditedCase) {
       assert.equal((await assessOutcome(result)).prepared, true);
@@ -1136,6 +1169,9 @@ else {
           JSON.stringify({
             assessmentFor: arm,
             ...(effortCase ? { assignmentEffort: effort } : {}),
+            ...(exampleCase
+              ? { suppliedExample: boundaryExample !== undefined }
+              : {}),
             ...review,
             reconciled,
             ...(sliceCase ? { slicePass, workerTokens } : {}),
