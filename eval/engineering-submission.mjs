@@ -3,6 +3,19 @@ import { readFileSync } from "node:fs";
 import * as audited from "./engineering-audited.mjs";
 import { coupled } from "./engineering-coupled.mjs";
 
+/** @param {{summary?: string, purpose?: unknown, decision?: unknown, limits?: unknown}} input @param {unknown} outcome */
+export function submissionEvidence(input, outcome) {
+  const { purpose, decision, limits, summary = "" } = input;
+  const evidence = { summary, outcome };
+  if (
+    typeof purpose !== "string" ||
+    typeof decision !== "string" ||
+    typeof limits !== "string"
+  )
+    return evidence;
+  return { ...evidence, agreement: { purpose, decision, limits } };
+}
+
 // Construct forensic counterfactuals from measured fixture deliveries, not new coding runs.
 export function submissionReplay(fresh) {
   const source = fresh ? "engineering-audited" : "engineering-coupled";
