@@ -26,6 +26,7 @@ import { manual } from "./src/interview.ts";
 import { setupChat } from "./src/setup-chat.ts";
 import { review } from "./src/review.ts";
 import { assignmentAccounting } from "./src/accounting.ts";
+import { registerReload } from "./src/reload.ts";
 
 async function personalSetup(
   ctx: ExtensionCommandContext,
@@ -213,6 +214,16 @@ export function register(
         thinking: ExtensionContext["thinkingLevel"];
       }
     | undefined;
+  let openManuals = 0;
+  let roleChanges = 0;
+  const reload = registerReload(pi, import.meta.filename, (ctx) => {
+    if (openManuals) return "Finish manual setup before reloading.";
+    if (roleChanges) return "Finish switching roles before reloading.";
+    if (active) return "Use /role off before reloading.";
+    if (chat.guidance()) return "Use /peanut done before reloading.";
+    if (accounting.recording(ctx))
+      return "Use /peanut report end before reloading.";
+  });
   // Undo only Peanut's last delta, not changes by other session tools.
   const managed = new Set([
     "read",
@@ -252,7 +263,9 @@ export function register(
     description:
       "setup [request] | init [project request] | review | done | manual | models | report",
     handler: async (args, ctx) => {
+      if (reload.inProgress(ctx)) return reload.notifyBusy(ctx);
       if (await chat.command(args, ctx)) return;
+      if (reload.inProgress(ctx)) return reload.notifyBusy(ctx);
       const assignment = accounting.command(args.trim(), ctx);
       if (assignment !== undefined) {
         if (ctx.hasUI) ctx.ui.notify(assignment, "info");
@@ -269,18 +282,23 @@ export function register(
             "Use /peanut done before manual setup.",
             "warning",
           );
-        if (args.trim() === "manual project") return projectInit(ctx);
-        if (["manual personal", "manual sort"].includes(args.trim()))
-          return personalSetup(
-            ctx,
-            agentDir,
-            minimum,
-            args.trim() === "manual sort",
+        openManuals++;
+        try {
+          if (args.trim() === "manual project") return await projectInit(ctx);
+          if (["manual personal", "manual sort"].includes(args.trim()))
+            return await personalSetup(
+              ctx,
+              agentDir,
+              minimum,
+              args.trim() === "manual sort",
+            );
+          return ctx.ui.notify(
+            "Use /peanut manual personal, project or sort.",
+            "info",
           );
-        return ctx.ui.notify(
-          "Use /peanut manual personal, project or sort.",
-          "info",
-        );
+        } finally {
+          openManuals--;
+        }
       }
       const s = settings(ctx, agentDir);
       const text = ["report", "report history"].includes(args.trim())
@@ -314,46 +332,55 @@ export function register(
       else console.error(text);
     },
   });
+  async function switchRole(name: string, ctx: ExtensionCommandContext) {
+    if (name.trim() === "off") {
+      if (original) {
+        if (original.model) await pi.setModel(original.model);
+        pi.setThinkingLevel(original.thinking ?? "off");
+        applyTools();
+      }
+      original = undefined;
+      active = undefined;
+      ctx.ui.setStatus("peanut", undefined);
+      return;
+    }
+    const role = roles.get(name.trim());
+    if (!role || role.mode !== "interactive")
+      throw new Error("Use facilitator, project-manager or off");
+    const s = settings(ctx, agentDir),
+      pick = s.choose(role),
+      base = await snapshot(ctx.cwd);
+    const model = s.available.find(
+      (m) => `${m.provider}/${m.id}` === pick.model,
+    );
+    const before = {
+      model: ctx.model,
+      thinking: ctx.thinkingLevel,
+    };
+    if (!model || !(await pi.setModel(model)))
+      throw new Error(`Unavailable: ${pick.model}`);
+    if (pick.model !== s.current)
+      ctx.ui.notify(
+        "Model changed; consider a fresh session to limit cache misses",
+        "info",
+      );
+    original ??= before;
+    applyTools(role);
+    active = { role, base };
+    pi.setThinkingLevel(pick.thinking);
+    ctx.ui.setStatus("peanut", role.name);
+  }
   pi.registerCommand("role", {
     description: "facilitator | project-manager | off",
     handler: async (name, ctx) => {
+      if (reload.inProgress(ctx)) return reload.notifyBusy(ctx);
       if (!ctx.isIdle()) throw new Error("Switch roles between turns");
-      if (name.trim() === "off") {
-        if (original) {
-          if (original.model) await pi.setModel(original.model);
-          pi.setThinkingLevel(original.thinking ?? "off");
-          applyTools();
-        }
-        original = undefined;
-        active = undefined;
-        ctx.ui.setStatus("peanut", undefined);
-        return;
+      roleChanges++;
+      try {
+        await switchRole(name, ctx);
+      } finally {
+        roleChanges--;
       }
-      const role = roles.get(name.trim());
-      if (!role || role.mode !== "interactive")
-        throw new Error("Use facilitator, project-manager or off");
-      const s = settings(ctx, agentDir),
-        pick = s.choose(role),
-        base = await snapshot(ctx.cwd);
-      const model = s.available.find(
-        (m) => `${m.provider}/${m.id}` === pick.model,
-      );
-      const before = {
-        model: ctx.model,
-        thinking: ctx.thinkingLevel,
-      };
-      if (!model || !(await pi.setModel(model)))
-        throw new Error(`Unavailable: ${pick.model}`);
-      if (pick.model !== s.current)
-        ctx.ui.notify(
-          "Model changed; consider a fresh session to limit cache misses",
-          "info",
-        );
-      original ??= before;
-      applyTools(role);
-      active = { role, base };
-      pi.setThinkingLevel(pick.thinking);
-      ctx.ui.setStatus("peanut", role.name);
     },
   });
   pi.on("before_agent_start", (event) => {

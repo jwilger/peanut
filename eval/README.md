@@ -1,5 +1,13 @@
 # Decision probes
 
+## Native reload · pi 1.10.0
+
+Run `timeout 30s python -B eval/reload-pi.py` with repo dependencies installed. The probe uses one offline pi RPC process, a disposable home and project, two local snapshots with distinct runtime markers, and a scripted loopback provider. The driver changes the selector; Peanut never does. It checks that denial or a changed selector leaves A running, that duplicate, busy, and stale requests cannot start another reload, and that closing the role or setup session restores the ability to request reload. A delayed pi shutdown hook checks both directions: late Peanut commands and chat input cannot start work in the outgoing runtime, and replacing the session revokes its unanswered approval. The approved A → B → A sequence retains the same session ID, prior entries, model and effort; each new turn sees the expected loaded path, unique tools and no setup or role-only tools. The unrelated command remains callable and fixture settings remain unchanged. The run uses 17 scripted requests and no live inference.
+
+Before implementation the probe failed because the model did not have a reload tool. Independent reviews led to further red/green checks: a second request opened another approval, approval interrupted manual setup or a role-model switch, a late accounting window or chat turn started during native reload, and a Yes reply on an outgoing session could start a second teardown. The probe exercises RPC behavior, not the visual layout of the TUI or any real installation. See [usage and rollback](../docs/releases.md#request-a-reload-from-chat).
+
+## Setup and handoff evaluations
+
 For the current setup conversation, see [terminal and live trials](../docs/setup-trial.md). Run `python eval/setup-terminal.py fullscreen` and `python eval/setup-terminal.py regular` from the checkout. The interview-specific setup scripts and tests described below are historical: use `f44ef10` for that candidate, not the current extension.
 
 Use Node 22.24+ with installed dependencies. Run from the checkout root. These are comparisons, not CI thresholds. Historical baseline: `6354b48` plus only this harness and the [plan](../docs/research/implementation-plan.md). The first commit containing this file preserves that runnable combination.

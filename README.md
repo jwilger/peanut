@@ -101,7 +101,9 @@ perspective. A mode switch isn't approval to proceed. See the
   restored. Extras are not permission to bypass role limits.
   Dispatched children still get only their own tools and `finish`.
 - `/role off` restores the prior model and effort and undoes Peanut's tool
-  changes without resetting unrelated tools. Re-enter roles after reload. If another extension resets
+  changes without resetting unrelated tools. Re-enter roles after reload. An agent can
+  [request reload of a verified local update](docs/releases.md#request-a-reload-from-chat),
+  but cannot approve it. If another extension resets
   tools, check the active list with the role off and reload the intended
   extensions. Peanut does not control compaction; for bili 0.1.219, manual
   `/compact` is outside its automatic cancellation hook.

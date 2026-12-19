@@ -168,6 +168,9 @@ export function assignmentAccounting() {
   const session = (ctx: ExtensionContext) => ctx.sessionManager?.getSessionId();
 
   return {
+    recording(ctx: ExtensionContext) {
+      return window !== undefined && window.session === session(ctx);
+    },
     clear() {
       window = undefined;
       closed = undefined;
