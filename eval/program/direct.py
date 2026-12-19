@@ -28,9 +28,15 @@ def deadline(*_):
     raise TimeoutError
 
 
-def direct(route, level, replicate, live, arm=None):
-    if arm in ("source", "trace"):
-        task, tools, prompt = "B3", "read", diagnosis.prompt(arm)
+def direct(route, level, replicate, live, arm=None, fixed_pack=False):
+    investigating = arm in ("source", "trace")
+    require(not fixed_pack or investigating, "Fixed packs require a diagnosis arm")
+    source = SOURCE if arm is None else discovery.START
+    if investigating:
+        if fixed_pack:
+            source = diagnosis.FIXED_PACK
+        task = "B4" if fixed_pack else "B3"
+        tools, prompt = "read", diagnosis.prompt(arm, source)
     elif arm is not None:
         task, tools, prompt = "B2", "read,edit,write", discovery.prompt(arm)
     else:
@@ -62,7 +68,7 @@ def direct(route, level, replicate, live, arm=None):
     }
     with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile() as err:
         path = Path(d) / TARGET
-        path.write_text(SOURCE if arm is None else discovery.START)
+        path.write_text(source)
         doc = Path(d) / "README.md"
         if arm is not None:
             result["arm"] = arm
@@ -175,7 +181,7 @@ def direct(route, level, replicate, live, arm=None):
                     answer = " ".join(
                         x["text"] for x in message["content"] if x["type"] == "text"
                     ).replace(d + "/", "<fixture>/")
-                    result["answer"] = answer if task == "B3" else answer[:1500]
+                    result["answer"] = answer if investigating else answer[:1500]
                     if message["stopReason"] == "error":
                         result["status"] = "provider-error"
                         break
@@ -220,10 +226,10 @@ def direct(route, level, replicate, live, arm=None):
             and path.is_file()
             and path.stat().st_size < 16384
         )
-        if task == "B3":
+        if investigating:
             result["scope"] = (
                 result["scope"]
-                and path.read_bytes() == discovery.START.encode()
+                and path.read_bytes() == source.encode()
                 and all(tool == "read" for tool, _ in result["tools"])
             )
         elif result["scope"]:
@@ -239,6 +245,7 @@ if __name__ == "__main__":
     parser.add_argument("level")
     parser.add_argument("replicate", type=int)
     parser.add_argument("--arm", choices=["inline", "discover", "source", "trace"])
+    parser.add_argument("--fixed-pack", action="store_true")
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
     print(json.dumps(direct(**vars(args))))

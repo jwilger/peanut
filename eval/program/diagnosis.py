@@ -1,4 +1,4 @@
-"""B3: request a diagnosis, with or without a verified before trace."""
+"""B3/B4: identical requests and verified traces, one changed divisor."""
 
 import json
 
@@ -13,12 +13,15 @@ console.log(JSON.stringify({json.dumps(INPUTS)}.map(([n,c]) =>
   [estimate(n,c),pickList(n,c),returnKit(n,c)])));"""
 
 
-def prompt(arm):
+FIXED_PACK = START.replace("Math.trunc(items / capacity)", "Math.trunc(items / 6)")
+
+
+def prompt(arm, source=START):
     if arm == "source":
         return QUESTION
     if arm != "trace":
         raise ValueError(arm)
-    if grade(START, PROBE, OUTPUTS) != "pass":
+    if grade(source, PROBE, OUTPUTS) != "pass":
         raise RuntimeError("Cannot confirm original outputs")
     return (
         QUESTION
@@ -30,4 +33,15 @@ def prompt(arm):
 
 
 if __name__ == "__main__":
-    print(prompt("trace"))
+    original = prompt("trace")
+    if original != prompt("trace", FIXED_PACK):
+        raise RuntimeError("Observation changed")
+    challenge = PROBE.replace(json.dumps(INPUTS), "[[6,4],[6,8],[4,4]]")
+    for source, expected in [
+        (START, [[2, 2, 2], [1, 1, 1], [2, 2, 1]]),
+        (FIXED_PACK, [[2, 2, 2], [1, 2, 1], [2, 1, 1]]),
+    ]:
+        if grade(source, challenge, expected) != "pass":
+            raise RuntimeError("Unexpected control behavior")
+    print(original)
+    print("B3 and B4 traces identical; hidden witnesses discriminate.")
