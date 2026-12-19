@@ -34,6 +34,7 @@ type Draft = {
   notes: string;
   sessionModel?: string;
   routes?: string;
+  needsRevision?: boolean;
 };
 const names = ["setup_inspect", "setup_personal", "setup_project"];
 const text = (value: string) => ({
@@ -168,11 +169,15 @@ export function setupChat(
   function perform(ctx: ExtensionContext, action: () => string, scope?: Scope) {
     if (!session || ctx.cwd !== session.cwd)
       return text("Start /peanut setup first.");
-    if (scope) delete session.drafts[scope];
+    const previous = scope && session.drafts[scope];
+    // An invalid revision revokes review, not the user's other pending choices.
+    if (previous) previous.needsRevision = true;
     try {
       return text(action());
     } catch (e) {
-      return text(`No change: ${describe(e)}`);
+      return text(
+        `No change: ${describe(e)}${previous ? " Correct the revision before review." : ""}`,
+      );
     }
   }
   pi.registerTool({
@@ -235,10 +240,12 @@ export function setupChat(
         ctx,
         () => {
           const disk = baseline(personal);
-          if (prior && disk.text !== prior.before)
+          if (prior && disk.text !== prior.before) {
+            delete session!.drafts.personal;
             throw Error(
               "Personal file changed. Inspect again before revising.",
             );
+          }
           const text = disk.text;
           const object: unknown = prior ? JSON.parse(prior.json) : disk.object;
           checkMapping(object, personal);
@@ -506,6 +513,10 @@ export function setupChat(
         notice(`No ${arg} draft.`);
         return true;
       }
+      if (draft.needsRevision) {
+        notice("Correct the rejected revision before reviewing this draft.");
+        return true;
+      }
       if (arg === "project") projectDirectory(ctx);
       else checkRoutes(ctx, draft);
       if (
@@ -515,7 +526,7 @@ export function setupChat(
         notice("Nothing written. Continue discussing or reopen review.");
         return true;
       }
-      if (session?.drafts[arg] !== draft)
+      if (session?.drafts[arg] !== draft || draft.needsRevision)
         throw Error("Draft changed. Review again.");
       if (arg === "personal") checkRoutes(ctx, draft);
       delete session.drafts[arg];

@@ -368,6 +368,50 @@ test("undo the last pending tier and effort without leaving empty sections or pi
     roles: { ...original.roles, investigator: { effort: "low" } },
   });
 });
+test("a rejected restore cannot be approved but a corrected revision keeps the last valid choices", async (t) => {
+  const f = fixture(t);
+  const before = readFileSync(f.personal, "utf8");
+  await f.command("setup");
+  await f.command("allow " + b);
+  assert.match(
+    await f.call("setup_personal", {
+      ...policy,
+      light: [b],
+      standard: [b],
+      strong: [b],
+      assignments: [{ role: "implementer", effort: "high" }],
+      preferences: {
+        priority: "economy",
+        local: [],
+        providers: [],
+        subscriptions: [],
+      },
+    }),
+    /review personal/,
+  );
+  assert.match(
+    await f.call("setup_personal", {
+      message: "Revert strong",
+      restore: ["strong"],
+    }),
+    /invalid/i,
+  );
+  await f.review("personal", ["r", "y"]);
+  assert.equal(readFileSync(f.personal, "utf8"), before);
+  assert.match(
+    await f.call("setup_personal", {
+      message: "Keep strong, restore only global high",
+      restore: ["high"],
+    }),
+    /review personal/,
+  );
+  await f.review("personal", ["r", "y"]);
+  const saved = JSON.parse(readFileSync(f.personal, "utf8"));
+  assert.deepEqual(saved.capability.strong, [b]);
+  assert.equal(saved.roles.implementer.effort, "high");
+  assert.equal(saved.setup.priority, "economy");
+  assert.equal(saved.effort.high, undefined);
+});
 test("review shows actual context fallback for proposed ordinary and risk routes", async (t) => {
   const f = fixture(t);
   f.models[1].contextWindow = 64000;
