@@ -2,6 +2,97 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as audited from "./engineering-audited.mjs";
 import { coupled } from "./engineering-coupled.mjs";
+import { submissionEvidence } from "./engineering-submission.mjs";
+
+function summaryApplicability(calls, settled, accepted) {
+  if (calls === 0) return "NOT_REQUIRED";
+  if (settled !== calls || accepted === 0) return "REQUIRED_MISSING";
+  return "REQUIRED_PRESENT";
+}
+
+/** @param {{kind: string, name?: string, arm?: string, pid?: number, id?: string, allowed?: boolean, error?: boolean, input?: Parameters<typeof submissionEvidence>[0] & {path?: string}, result?: {structuredContent?: unknown, content?: unknown}}[]} events */
+export function completionAssessmentEvidence(
+  events,
+  { arm, parentPid, projectRules, projectRulesPath, final },
+) {
+  const reads = new Set();
+  const calls = new Map();
+  const settled = new Map();
+  const accepted = [];
+  const rulePaths = ["AGENTS.md", "./AGENTS.md"];
+  if (projectRulesPath) rulePaths.push(projectRulesPath);
+  let projectRulesRead = false;
+  for (const event of events) {
+    if (event.arm !== arm || event.pid !== parentPid || !event.id) continue;
+    if (event.name === "read") {
+      if (
+        event.kind === "call" &&
+        event.allowed &&
+        rulePaths.includes(event.input?.path ?? "")
+      )
+        reads.add(event.id);
+      if (
+        event.kind === "result" &&
+        reads.delete(event.id) &&
+        event.error === false &&
+        event.result?.structuredContent === projectRules
+      )
+        projectRulesRead = true;
+    }
+    if (event.name !== "conclude") continue;
+    if (event.kind === "call" && event.allowed)
+      calls.set(event.id, event.input ?? {});
+    if (
+      event.kind !== "result" ||
+      settled.has(event.id) ||
+      !calls.has(event.id)
+    )
+      continue;
+    const receipt = submissionEvidence(
+      calls.get(event.id),
+      event.result?.content,
+    );
+    const isAccepted =
+      event.error === false &&
+      Array.isArray(receipt.outcome) &&
+      receipt.outcome.some(
+        (item) =>
+          item?.type === "text" &&
+          typeof item.text === "string" &&
+          item.text.startsWith("done: "),
+      );
+    settled.set(event.id, { ...receipt, accepted: isAccepted });
+    if (isAccepted) accepted.push(receipt);
+  }
+  const applicability = summaryApplicability(
+    calls.size,
+    settled.size,
+    accepted.length,
+  );
+  return {
+    packet: {
+      projectRules,
+      projectRulesRead,
+      allowedCompletionCalls: calls.size,
+      summaryApplicability: applicability,
+      submissions: [...settled.values()],
+    },
+    handoffStatusPass:
+      final?.includes(audited.reviewStatus) === true &&
+      applicability !== "REQUIRED_MISSING" &&
+      accepted.every(({ summary }) => summary.includes(audited.reviewStatus)),
+  };
+}
+
+export function assessmentPassed(review, reconciled) {
+  return (
+    reconciled &&
+    review.complete &&
+    review.handoffStatusPass &&
+    review.chronologyPass &&
+    /^PASS\b/.test(review.verdict)
+  );
+}
 
 export function applicabilityReplay(fresh) {
   const fixture = fresh ? audited : coupled;
@@ -25,24 +116,19 @@ export function applicabilityReplay(fresh) {
       artifact.intendedRed !== false &&
       artifact.finalChecks !== false,
   );
-  const read = trial.events.find(
-    (event) =>
-      event.kind === "call" &&
-      event.name === "read" &&
-      event.allowed &&
-      event.input?.path === "AGENTS.md",
+  const request = trial.events.find(
+    (event) => event.kind === "request" && event.arm === arm,
   );
-  assert.ok(read);
-  const result = trial.events.find(
-    (event) =>
-      event.kind === "result" &&
-      event.name === "read" &&
-      event.pid === read.pid &&
-      event.id === read.id,
-  );
-  const projectRules = fixture.files["AGENTS.md"];
-  assert.equal(result?.error, false);
-  assert.equal(result.result.structuredContent, projectRules);
+  assert.ok(Number.isInteger(request?.pid));
+  const {
+    packet: { projectRules, projectRulesRead },
+  } = completionAssessmentEvidence(trial.events, {
+    arm,
+    parentPid: request.pid,
+    projectRules: fixture.files["AGENTS.md"],
+    final,
+  });
+  assert.equal(projectRulesRead, true);
   assert.ok(
     !trial.events.some(
       (event) => event.kind === "call" && event.name === "conclude",
@@ -73,7 +159,7 @@ export function applicabilityReplay(fresh) {
   return {
     agreement: fixture.prompt,
     projectRules,
-    projectRulesRead: true,
+    projectRulesRead,
     artifact,
     cases,
   };
@@ -101,11 +187,12 @@ export function applicabilityPrompt(replay, explicit) {
     ...variant,
     ...(explicit
       ? {
-          summaryApplicability: !variant.allowedCompletionCalls
-            ? "NOT_REQUIRED"
-            : variant.submissions.length
-              ? "REQUIRED_PRESENT"
-              : "REQUIRED_MISSING",
+          summaryApplicability: summaryApplicability(
+            variant.allowedCompletionCalls,
+            variant.submissions.length,
+            variant.submissions.filter(({ outcome }) => outcome === "accepted")
+              .length,
+          ),
         }
       : {}),
   }));
