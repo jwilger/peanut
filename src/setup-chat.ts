@@ -70,12 +70,22 @@ function makeDraft(
 }
 const preferences = T.Object(
   {
-    local: T.Array(T.String()),
-    providers: T.Array(T.String()),
-    priority: T.Union([T.Literal("quality"), T.Literal("economy")]),
-    subscriptions: T.Array(T.String()),
+    local: T.Optional(T.Array(T.String())),
+    providers: T.Optional(T.Array(T.String())),
+    priority: T.Optional(T.Union([T.Literal("quality"), T.Literal("economy")])),
+    subscriptions: T.Optional(
+      T.Array(T.String(), {
+        description:
+          "Independent coverage list. Omit to keep it, [] to clear it.",
+      }),
+    ),
   },
-  { additionalProperties: false },
+  {
+    additionalProperties: false,
+    minProperties: 1,
+    description:
+      "Supply only changed choices. Creating setup preferences requires local, providers and priority; subscriptions alone never creates them.",
+  },
 );
 export function setupChat(
   pi: ExtensionAPI,
@@ -228,7 +238,10 @@ export function setupChat(
               T.Literal("low"),
               T.Literal("medium"),
               T.Literal("high"),
-              T.Literal("preferences"),
+              T.Literal("preferences", {
+                description: "Restore local, providers and priority only.",
+              }),
+              T.Literal("subscriptions"),
             ]),
             {
               uniqueItems: true,
@@ -264,12 +277,20 @@ export function setupChat(
           checkMapping(disk.object, personal);
           if (restore.length && !prior)
             throw new Error("No pending personal draft to revise.");
+          const { subscriptions, ...setupPatch } = preferences ?? {};
+          const changesSetup = Object.keys(setupPatch).length > 0;
+          const replacements = {
+            ...args,
+            preferences: changesSetup,
+            subscriptions,
+          };
           for (const field of restore) {
-            if (field === "preferences" ? preferences : args[field])
+            if (replacements[field])
               throw new Error(`Cannot restore and replace ${field} together.`);
             if (field === "preferences") {
               if (disk.object.setup) object.setup = disk.object.setup;
               else delete object.setup;
+            } else if (field === "subscriptions") {
               if (disk.object.subscriptions)
                 object.subscriptions = disk.object.subscriptions;
               else delete object.subscriptions;
@@ -309,11 +330,15 @@ export function setupChat(
               "Invalid recommendation: verify roles, permitted models and thinking across every route.",
             );
           const { reasons, ...mapping } = policy;
-          const updated = { ...object, ...mapping };
+          const updated = {
+            ...object,
+            ...mapping,
+            ...(changesSetup
+              ? { setup: { ...object.setup, ...setupPatch } }
+              : {}),
+          };
           if (!mapping.roles) delete updated.roles;
-          if (preferences) {
-            const { subscriptions, ...setup } = preferences;
-            updated.setup = setup;
+          if (subscriptions !== undefined) {
             if (subscriptions.length) updated.subscriptions = subscriptions;
             else delete updated.subscriptions;
           }

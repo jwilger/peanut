@@ -307,6 +307,104 @@ test("independent chat drafts, unlimited revisions, scroll and diff, default no 
     paths: { tests: project.tests },
   });
 });
+test("coverage alone changes only subscriptions, without manufacturing setup defaults", async (t) => {
+  const f = fixture(t);
+  const original = JSON.parse(readFileSync(f.personal, "utf8"));
+  await f.command("setup Change only subscription coverage");
+  assert.match(
+    await f.call("setup_personal", {
+      message: "Only A is covered",
+      preferences: { subscriptions: [a] },
+    }),
+    /review personal/,
+  );
+  await f.review("personal", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), {
+    ...original,
+    subscriptions: [a],
+  });
+  await f.call("setup_personal", {
+    message: "No subscriptions",
+    preferences: { subscriptions: [] },
+  });
+  await f.review("personal", ["r", "y"]);
+  delete original.subscriptions;
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), original);
+});
+test("withdraw coverage and setup preferences independently, including absent coverage", async (t) => {
+  const f = fixture(t);
+  const original = JSON.parse(readFileSync(f.personal, "utf8"));
+  const setup = { local: [a], providers: [], priority: "economy" };
+  await f.command("setup");
+  await f.call("setup_personal", {
+    message: "Both changes",
+    preferences: { ...setup, subscriptions: [] },
+  });
+  assert.match(
+    await f.call("setup_personal", {
+      message: "Keep coverage change only",
+      restore: ["preferences"],
+    }),
+    /review personal/,
+  );
+  await f.review("personal", ["r", "y"]);
+  delete original.subscriptions;
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), original);
+  await f.call("setup_personal", {
+    message: "Both changes",
+    preferences: { ...setup, subscriptions: [a] },
+  });
+  assert.match(
+    await f.call("setup_personal", {
+      message: "Keep setup only",
+      restore: ["subscriptions"],
+    }),
+    /review personal/,
+  );
+  await f.review("personal", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), {
+    ...original,
+    setup,
+  });
+});
+test("preference-only patch retains other preferences and coverage, conflicting restore cannot write", async (t) => {
+  const f = fixture(t);
+  const original = {
+    ...JSON.parse(readFileSync(f.personal, "utf8")),
+    setup: { local: [a], providers: ["demo"], priority: "quality" },
+  };
+  writeFileSync(f.personal, JSON.stringify(original));
+  await f.command("setup");
+  assert.match(
+    await f.call("setup_personal", {
+      message: "Switch priority",
+      preferences: { priority: "economy" },
+    }),
+    /review personal/,
+  );
+  assert.match(
+    await f.call("setup_personal", {
+      message: "Conflicting change",
+      preferences: { subscriptions: [] },
+      restore: ["subscriptions"],
+    }),
+    /No change/,
+  );
+  await f.review("personal", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), original);
+  assert.match(
+    await f.call("setup_personal", {
+      message: "Keep coverage",
+      restore: ["subscriptions"],
+    }),
+    /review personal/,
+  );
+  await f.review("personal", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), {
+    ...original,
+    setup: { ...original.setup, priority: "economy" },
+  });
+});
 test("a follow-up changes ordering without losing unsaved preferences and role assignments", async (t) => {
   const f = fixture(t);
   await f.command("setup");
@@ -436,7 +534,7 @@ test("restore selected fields to disk values or inheritance while retaining othe
   const revised = await f.call("setup_personal", {
     message:
       "Withdraw strong and global high and low overrides and restore coverage",
-    restore: ["strong", "high", "low", "preferences"],
+    restore: ["strong", "high", "low", "preferences", "subscriptions"],
   });
   assert.match(revised, /review personal/);
   await f.review("personal", ["r", "y"]);

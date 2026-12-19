@@ -47,6 +47,8 @@ script = [
     (None, "Project draft revised."),
     ("setup_project", {"restore": ["static"]}),
     (None, "Static check withdrawn."),
+    ("setup_personal", {"message": "Covered", "preferences": {"subscriptions": route}}),
+    (None, "Coverage only."),
 ]
 
 
@@ -244,6 +246,19 @@ with tempfile.TemporaryDirectory() as tmp:
             "paths": {"tests": ["tests/**"]},
         }
         assert personal.read_bytes() == saved
+        saved_project = project.read_bytes()
+        send("Change only subscription coverage", "Enter")
+        screen("Coverage only.")
+        send("/peanut review personal", "Enter")
+        screen("personal file", "Esc: discuss")
+        send("End")
+        coverage = screen('"subscriptions": [', "Esc: discuss")
+        assert route[0] in coverage.replace("\n", "")
+        send("r")
+        screen("Enter / Esc: No", "Y: Yes")
+        send("y")
+        assert json.loads(personal.read_text()) == {**json.loads(saved), "subscriptions": route}
+        assert project.read_bytes() == saved_project
         send("/peanut done", "Enter")
         assert len(turns) == len(script)
         print(
