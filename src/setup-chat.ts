@@ -197,12 +197,39 @@ export function setupChat(
     name: "setup_personal",
     label: "Draft personal policy",
     description:
-      "Draft only requested changes. Omit unchanged fields to keep them. Use inheritRoles to remove overrides, not assignments: [] or pinning defaults. For first setup supply all tier chains and thinking levels. Never writes.",
+      "Draft only requested changes. Omission keeps pending choices. Use restore to undo selected changes back to disk, including inherited settings. Use inheritRoles to remove role overrides, not pin defaults. For first setup supply all tier chains and thinking levels. Never writes.",
     parameters: T.Object(
-      { ...proposalSchema.properties, preferences: T.Optional(preferences) },
+      {
+        ...proposalSchema.properties,
+        preferences: T.Optional(preferences),
+        restore: T.Optional(
+          T.Array(
+            T.Union([
+              T.Literal("light"),
+              T.Literal("standard"),
+              T.Literal("strong"),
+              T.Literal("low"),
+              T.Literal("medium"),
+              T.Literal("high"),
+              T.Literal("preferences"),
+            ]),
+            {
+              uniqueItems: true,
+              description:
+                "Restore these fields from the original file, removing draft-only values. Do not also set these fields.",
+            },
+          ),
+        ),
+      },
       { additionalProperties: false },
     ),
-    async execute(_id, { preferences, ...args }, _signal, _update, ctx) {
+    async execute(
+      _id,
+      { preferences, restore = [], ...args },
+      _signal,
+      _update,
+      ctx,
+    ) {
       const prior = session?.drafts.personal?.change;
       return perform(
         ctx,
@@ -215,6 +242,42 @@ export function setupChat(
           const text = disk.text;
           const object: unknown = prior ? JSON.parse(prior.json) : disk.object;
           checkMapping(object, personal);
+          checkMapping(disk.object, personal);
+          if (restore.length && !prior)
+            throw new Error("No pending personal draft to revise.");
+          for (const field of restore) {
+            if (field === "preferences" ? preferences : args[field])
+              throw new Error(`Cannot restore and replace ${field} together.`);
+            if (field === "preferences") {
+              if (disk.object.setup) object.setup = disk.object.setup;
+              else delete object.setup;
+              if (disk.object.subscriptions)
+                object.subscriptions = disk.object.subscriptions;
+              else delete object.subscriptions;
+            } else if (
+              field === "light" ||
+              field === "standard" ||
+              field === "strong"
+            ) {
+              const saved = disk.object.capability?.[field];
+              if (saved) (object.capability ??= {})[field] = saved;
+              else delete object.capability?.[field];
+              if (
+                !disk.object.capability &&
+                !Object.keys(object.capability ?? {}).length
+              )
+                delete object.capability;
+            } else {
+              const saved = disk.object.effort?.[field];
+              if (saved) (object.effort ??= {})[field] = saved;
+              else delete object.effort?.[field];
+              if (
+                !disk.object.effort &&
+                !Object.keys(object.effort ?? {}).length
+              )
+                delete object.effort;
+            }
+          }
           const policy = validateProposal(
             args,
             available(ctx),

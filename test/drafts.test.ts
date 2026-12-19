@@ -314,6 +314,60 @@ test("retract draft-only overrides without pinning inherited roles or discarding
   });
   assert.deepEqual(saved.capability.standard, [a, b]);
 });
+test("restore selected fields to disk values or inheritance while retaining other pending changes", async (t) => {
+  const f = fixture(t);
+  const original = {
+    capability: { standard: [a] },
+    effort: { low: "off" },
+    roles: { implementer: { capability: "light" } },
+    subscriptions: [b],
+  };
+  writeFileSync(f.personal, JSON.stringify(original));
+  await f.command("setup");
+  await f.call("setup_personal", {
+    ...policy,
+    preferences: {
+      local: [a],
+      providers: [],
+      priority: "economy",
+      subscriptions: [a],
+    },
+    assignments: [{ role: "implementer", effort: "high" }],
+  });
+  const revised = await f.call("setup_personal", {
+    message:
+      "Withdraw strong and global high and low overrides and restore coverage",
+    restore: ["strong", "high", "low", "preferences"],
+  });
+  assert.match(revised, /review personal/);
+  await f.review("personal", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), {
+    ...original,
+    capability: { light: [a], standard: [b, a] },
+    effort: { low: "off", medium: "medium" },
+    roles: { implementer: { capability: "light", effort: "high" } },
+  });
+});
+test("undo the last pending tier and effort without leaving empty sections or pinning defaults", async (t) => {
+  const f = fixture(t);
+  const original = JSON.parse(readFileSync(f.personal, "utf8"));
+  await f.command("setup");
+  await f.call("setup_personal", {
+    message: "Draft",
+    strong: [b],
+    medium: "high",
+    assignments: [{ role: "investigator", effort: "low" }],
+  });
+  await f.call("setup_personal", {
+    message: "Keep only the investigator change",
+    restore: ["strong", "medium"],
+  });
+  await f.review("personal", ["r", "y"]);
+  assert.deepEqual(JSON.parse(readFileSync(f.personal, "utf8")), {
+    ...original,
+    roles: { ...original.roles, investigator: { effort: "low" } },
+  });
+});
 test("review shows actual context fallback for proposed ordinary and risk routes", async (t) => {
   const f = fixture(t);
   f.models[1].contextWindow = 64000;
