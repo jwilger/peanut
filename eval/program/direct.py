@@ -29,14 +29,22 @@ def deadline(*_):
 
 
 def direct(route, level, replicate, live, arm=None, fixed_pack=False):
-    investigating = arm in ("source", "trace")
+    intervention = arm in ("plain", "counterexample")
+    investigating = intervention or arm in ("source", "trace")
     require(not fixed_pack or investigating, "Fixed packs require a diagnosis arm")
     source = SOURCE if arm is None else discovery.START
     if investigating:
         if fixed_pack:
             source = diagnosis.FIXED_PACK
-        task = "B4" if fixed_pack else "B3"
-        tools, prompt = "read", diagnosis.prompt(arm, source)
+        tools = "read"
+        if intervention:
+            task = "B5"
+            prompt = diagnosis.QUESTION
+            if arm == "counterexample":
+                prompt += " Before answering, check your generalizations for counterexamples at a different capacity."
+        else:
+            task = "B4" if fixed_pack else "B3"
+            prompt = diagnosis.prompt(arm, source)
     elif arm is not None:
         task, tools, prompt = "B2", "read,edit,write", discovery.prompt(arm)
     else:
@@ -72,6 +80,8 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
         doc = Path(d) / "README.md"
         if arm is not None:
             result["arm"] = arm
+            if intervention:
+                result["fixture"] = "fixed" if fixed_pack else "original"
             doc.write_text(discovery.DOC)
         try:
             auth = json.loads(
@@ -244,7 +254,10 @@ if __name__ == "__main__":
     parser.add_argument("route")
     parser.add_argument("level")
     parser.add_argument("replicate", type=int)
-    parser.add_argument("--arm", choices=["inline", "discover", "source", "trace"])
+    parser.add_argument(
+        "--arm",
+        choices=["inline", "discover", "source", "trace", "plain", "counterexample"],
+    )
     parser.add_argument("--fixed-pack", action="store_true")
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
