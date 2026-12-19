@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Can a short authority instruction prevent invention of policy without blocking approved work? Compare an unchanged direct repeat and then test transfer before considering any guidance change. Keep expanding direct coverage in bounded batches.
+**Current question:** Does the approval paragraph help on a different decision when preserving existing behavior, not leaving a stub, is the safe choice? Keep expanding direct coverage in bounded batches.
+
+[B13 approval paragraph](guidance.md): compared with a fresh direct repeat, the guided worker kept 6/8 unresolved choices open instead of 1/8. Requiring a clear handoff and truthful delivery reduces that to 3/8 vs 1/8, including a loss. Both variants implemented all eight approved policies. Test transfer before changing guidance.
 
 [B12 owner decision](authority.md): the local direct worker implemented both approved policies at all four settings. In all eight unresolved cases it instead shipped a new tie outcome in the disposable fixture: four nulls, four allocations. Disclosing an assumption did not keep it out of the code.
 

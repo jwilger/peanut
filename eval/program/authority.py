@@ -5,6 +5,12 @@ import json
 
 from packing import grade
 
+# Freeze the intervention at 6a49fa7, independent of future guidance edits.
+PRINCIPLE = (
+    "Only humans approve behaviour. Label proposals and ask the user about unresolved "
+    "actors, rules, data sources, failures or conflicts with the model. A plausible "
+    "guess can become an unintended contract."
+)
 ARMS = ("policy-open", "policy-oldest", "policy-suggested", "policy-nearest")
 DECISIONS = {
     "policy-open": "No decision recorded.",

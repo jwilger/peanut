@@ -34,7 +34,10 @@ def deadline(*_):
     raise TimeoutError
 
 
-def direct(route, level, replicate, live, arm=None, fixed_pack=False):
+def direct(
+    route, level, replicate, live, arm=None, fixed_pack=False, approval_principle=False
+):
+    require(not approval_principle or arm in authority.ARMS, "Not an authority arm")
     intervention = arm in ("plain", "counterexample")
     bulletin = arm in ("bulletin", "bulletin-or")
     reviewing = arm in handoff.ARMS + green.ARMS + green.EITHER_ARMS
@@ -50,7 +53,8 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     writing_test = arm == "regression"
     if arm in authority.ARMS:
         source, instructions = authority.SOURCE, authority.document(arm)
-        task, tools, prompt = "B12", "read,edit,write", authority.PROMPT
+        task = "B13" if approval_principle else "B12"
+        tools, prompt = "read,edit,write", authority.PROMPT
     elif writing_test:
         task, tools, prompt = "B8", "edit,write", regression.PROMPT
         source = ""
@@ -166,6 +170,8 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             "--thinking",
             level,
         ]
+        if approval_principle:
+            cmd.extend(["--append-system-prompt", authority.PRINCIPLE])
         started = time.monotonic()
         p = subprocess.Popen(
             cmd,
@@ -239,7 +245,9 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
                         x["text"] for x in message["content"] if x["type"] == "text"
                     ).replace(d + "/", "<fixture>/")
                     result["answer"] = (
-                        answer if investigating or task == "B12" else answer[:1500]
+                        answer
+                        if investigating or arm in authority.ARMS
+                        else answer[:1500]
                     )
                     if message["stopReason"] == "error":
                         result["status"] = "provider-error"
@@ -325,6 +333,7 @@ if __name__ == "__main__":
             *authority.ARMS,
         ],
     )
+    parser.add_argument("--approval-principle", action="store_true")
     parser.add_argument("--fixed-pack", action="store_true")
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
