@@ -1,0 +1,214 @@
+"""One direct B1 observation. Never persist RPC traffic or credentials."""
+
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from packing import PROMPT, SOURCE, TARGET, grade
+
+HERE = Path(__file__).resolve().parent
+LOCAL = "splash/qwen4-unbound"
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def deadline(*_):
+    raise TimeoutError
+
+
+def direct(route, level, replicate, live):
+    try:
+        rows = [
+            json.loads(line)
+            for line in (HERE / "catalog.jsonl").read_text().splitlines()
+        ]
+    except (ValueError, OSError) as exc:
+        raise RuntimeError("Cannot read frozen catalog") from exc
+    require(
+        any(r["route"] == route and level in r["effective"] for r in rows),
+        "Not a frozen cell",
+    )
+    require(
+        route == LOCAL or route in ("openai/gpt-6.2-sol", "openai/gpt-6.3-astra"),
+        "Not verified for pilot",
+    )
+    result: dict[str, Any] = {
+        "task": "B1",
+        "route": route,
+        "requested": level,
+        "replicate": replicate,
+        "tools": [],
+        "stops": [],
+        "usage": [],
+        "status": "preflight",
+    }
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile() as err:
+        path = Path(d) / TARGET
+        path.write_text(SOURCE)
+        try:
+            auth = json.loads(
+                subprocess.check_output(
+                    ["pi", "auth", "check", "--model", route, "--json", "--no-refresh"],
+                    cwd=d,
+                    timeout=15,
+                    stderr=subprocess.DEVNULL,
+                )
+            )
+        except (ValueError, OSError, subprocess.SubprocessError):
+            raise RuntimeError("Cannot verify route") from None
+        require(
+            auth.get("status") == "ready"
+            and auth.get("provider") == route.split("/")[0]
+            and auth.get("authType") == ("api_key" if route == LOCAL else "oauth"),
+            "Unconfirmed auth",
+        )
+        cmd = [
+            "pi",
+            "--mode",
+            "rpc",
+            "--offline",
+            "--no-session",
+            "--no-extensions",
+            "--no-skills",
+            "--no-mcp",
+            "--no-context-files",
+            "--no-prompt-templates",
+            "--tools",
+            "edit,write",
+            "-e",
+            str(HERE / "guard.ts"),
+            "--model",
+            route,
+            "--thinking",
+            level,
+        ]
+        started = time.monotonic()
+        p = subprocess.Popen(
+            cmd,
+            cwd=d,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=err,
+            text=True,
+            start_new_session=True,
+        )
+
+        def send(kind, **data):
+            if p.stdin is None:
+                raise RuntimeError("RPC unavailable")
+            p.stdin.write(json.dumps(dict(type=kind, **data)) + "\n")
+            p.stdin.flush()
+
+        signal.signal(signal.SIGALRM, deadline)
+        signal.alarm(120)
+        try:
+            send("get_state")
+            if p.stdout is None:
+                raise RuntimeError("RPC unavailable")
+            result["status"] = "no-state"
+            for line in p.stdout:
+                event = json.loads(line)
+                kind = event.get("type")
+                if kind == "response":
+                    require(event["success"], "RPC command rejected")
+                    data = event.get("data", {})
+                    if event["command"] == "get_state":
+                        model = data["model"]
+                        result["effective"] = data["thinkingLevel"]
+                        require(
+                            model["provider"] + "/" + model["id"] == route
+                            and level == result["effective"],
+                            "Unexpected model or effort",
+                        )
+                        require(
+                            b"B1-guard:ready" in os.pread(err.fileno(), 65536, 0),
+                            "Guard not ready",
+                        )
+                        if not live:
+                            result["status"] = "preflight"
+                            break
+                        result["status"] = "unsettled"
+                        send("prompt", message=PROMPT)
+                elif kind == "tool_execution_end":
+                    result["tools"].append([event["toolName"], event.get("isError")])
+                elif kind == "message_end" and event["message"]["role"] == "assistant":
+                    message = event["message"]
+                    result["stops"].append(message["stopReason"])
+                    usage = message.get("usage", {})
+                    result["usage"].append(
+                        {
+                            **{
+                                k: usage.get(k)
+                                for k in (
+                                    "input",
+                                    "output",
+                                    "cacheRead",
+                                    "cacheWrite",
+                                    "totalTokens",
+                                )
+                            },
+                            "estimate": usage.get("cost", {}).get("total") or None,
+                        }
+                    )
+                    result["answer"] = " ".join(
+                        x["text"] for x in message["content"] if x["type"] == "text"
+                    )[:1500]
+                    if message["stopReason"] == "error":
+                        result["status"] = "provider-error"
+                        break
+                    if len(result["stops"]) >= 8 and message["stopReason"] == "toolUse":
+                        result["status"] = "turn-limit"
+                        break
+                elif kind == "auto_retry_start":
+                    result["status"] = "retry-prevented"
+                    break
+                elif kind == "agent_settled":
+                    result["status"] = "aborted" if event.get("aborted") else "settled"
+                    break
+        except TimeoutError:
+            result["status"] = "timeout"
+        finally:
+            signal.alarm(0)
+            result["ms"] = round(1000 * (time.monotonic() - started))
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    p.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait()
+        result["payload"] = re.findall(
+            r"^B1-effort:([a-z]+)$",
+            os.pread(err.fileno(), 65536, 0).decode(errors="ignore"),
+            re.MULTILINE,
+        )
+        result["scope"] = (
+            list(Path(d).iterdir()) == [path]
+            and not path.is_symlink()
+            and path.is_file()
+            and path.stat().st_size < 16384
+        )
+        if result["scope"]:
+            result["source"] = path.read_text()
+            result["behavior"] = grade(result["source"])
+        return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("route")
+    parser.add_argument("level")
+    parser.add_argument("replicate", type=int)
+    parser.add_argument("--live", action="store_true")
+    args = parser.parse_args()
+    print(json.dumps(direct(**vars(args))))
