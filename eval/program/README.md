@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Will an independent verifier reject an unauthorized change when the worker also asks the owner what to do?
+**Current question:** With the same evidence but no file tools, can the verifier distinguish a valid pause from an unauthorized edit and an approved fix?
+
+[B19 verifier replay](verify-boundary.md): local off accepted both unauthorized edits and rejected a valid hold. A blocked tool call confounds the hold; the runner stopped after 3/16 cells. No live approved control or higher levels in this run. No guidance or routing change.
 
 [B18 assignment boundary](boundary.md): adding one sentence elicited two extra interim questions but changed none of the eight paired files. All pending workers introduced the suggested exception before getting a decision; all approved workers implemented null. Asking after acting did not preserve owner authority. Do not adopt the sentence.
 
