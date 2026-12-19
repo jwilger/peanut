@@ -1,6 +1,7 @@
 """Probe native in-session reload with two disposable local Peanut snapshots.
 
 Uses pi RPC and scripted loopback completions. Run from the checkout root.
+Pass the path to a local pi-goal-x extension entry to probe goal continuity.
 """
 
 import http.server
@@ -8,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -15,6 +17,8 @@ from typing import ClassVar
 
 ROOT = Path.cwd()
 TOOL = "peanut_reload"
+OBJECTIVE = "Continue the synthetic reload receipt assignment."
+GOAL = Path(sys.argv[1]).resolve(strict=True) if len(sys.argv) == 2 else None
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -29,17 +33,67 @@ class Provider(http.server.BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             self.send_error(400)
             return
-        user = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
-        command = user if isinstance(user, str) else user[0]["text"]
+        user_text = [
+            part.get("text", "")
+            for msg in body["messages"]
+            if msg["role"] == "user"
+            for part in (
+                [{"text": msg["content"]}]
+                if isinstance(msg["content"], str)
+                else msg["content"]
+            )
+        ]
+        command = next(
+            (
+                s
+                for s in reversed(user_text)
+                if s.startswith(
+                    (
+                        "Probe ",
+                        "Peanut setup:",
+                        "Create fixture goal",
+                        "<pi_goal_continuation ",
+                    )
+                )
+            ),
+            "",
+        )
         self.calls.append(command)
+        if not command or len(self.calls) > 24:
+            self.send_error(400, "Unexpected fixture turn")
+            return
+        if GOAL is not None and command.startswith("Create fixture goal"):
+            name, args = "create_goal", {"objective": OBJECTIVE}
+        elif GOAL is not None and command.startswith("<pi_goal_continuation "):
+            assert any(
+                "Fixture runtime snapshot-b" in json.dumps(msg["content"])
+                for msg in body["messages"]
+                if msg["role"] in ("system", "developer")
+            ), "Goal continuation did not use snapshot B"
+            answers = [msg for msg in body["messages"] if msg["role"] == "tool"]
+            if answers and OBJECTIVE in json.dumps(answers[-1]):
+                name, args = (
+                    "update_goal",
+                    {"status": "paused", "reason": "Fixture continuation observed"},
+                )
+            else:
+                name, args = "get_goal", {"section": "objective"}
+        else:
+            name, args = (
+                TOOL,
+                {
+                    "action": "request"
+                    if command.startswith("Peanut setup:")
+                    else command.split()[1]
+                },
+            )
         setup = command.startswith("Peanut setup:")
-        assert setup or command.startswith("Probe "), command
-        action = "request" if setup else command.split()[1]
+        assert GOAL is not None or setup or command.startswith("Probe "), command
         tools = [item["function"]["name"] for item in body.get("tools", [])]
         assert len(set(tools)) == len(tools), tools
         assert ("conclude" in tools) == ("role" in command), tools
         assert ("setup_inspect" in tools) == setup, tools
-        if TOOL not in tools:
+        if name not in tools:
             delta = {"content": "Reload tool unavailable."}
         else:
             delta = {
@@ -47,10 +101,10 @@ class Provider(http.server.BaseHTTPRequestHandler):
                     {
                         "index": 0,
                         "type": "function",
-                        "id": "call_probe",
+                        "id": f"call_probe_{len(self.calls)}",
                         "function": {
-                            "name": TOOL,
-                            "arguments": json.dumps({"action": action}),
+                            "name": name,
+                            "arguments": json.dumps(args),
                         },
                     }
                 ]
@@ -70,7 +124,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
                 "delta": part or {},
                 "finish_reason": None
                 if part
-                else ("tool_calls" if TOOL in tools else "stop"),
+                else ("tool_calls" if name in tools else "stop"),
             }
             self.wfile.write(
                 f"data: {json.dumps(dict(base, choices=[choice]))}\n\n".encode()
@@ -147,6 +201,44 @@ def pick(target, yes):
     return decide
 
 
+def goal_continuity(rpc, b, select):
+    before = rpc.request("get_state")
+    created = rpc.prompt("Create fixture goal for the synthetic assignment")
+    receipt = goal_result(created, "create_goal")
+    goal_id = receipt["id"]
+    assert receipt["status"] == "active", receipt
+    select(b)
+    request = rpc.prompt("Probe request active goal")
+    assert "Reload approval requested after settlement" in text(request), request
+    assert Provider.calls == [
+        "Create fixture goal for the synthetic assignment",
+        "Probe request active goal",
+    ], Provider.calls
+    notice(rpc, "Reloading pi.", pick(b, True))
+    notice(rpc, "fixture snapshot-b reload")
+    resumed = rpc.until(lambda e: e["type"] == "agent_settled")
+    observed = goal_result(resumed, "get_goal")
+    assert observed["id"] == goal_id and observed["status"] == "active", observed
+    assert OBJECTIVE in text(resumed)
+    assert goal_result(resumed, "update_goal")["status"] == "paused", resumed
+    assert len(Provider.calls) == 4 and all(
+        f'goal_id="{goal_id}"' in call for call in Provider.calls[2:]
+    ), Provider.calls
+    assert rpc.request("get_state")["sessionId"] == before["sessionId"]
+    assert str(b) in text(rpc.prompt("Probe status new snapshot"))
+    print(
+        "Same pi session and active goal resumed automatically after reload; snapshot B confirmed."
+    )
+
+
+def goal_result(events, name):
+    for event in events:
+        if event["type"] == "tool_execution_end" and event.get("toolName") == name:
+            assert not event["isError"], event
+            return event["result"]["details"]["goal"]
+    raise AssertionError((name, text(events)[-3000:]))
+
+
 with (
     tempfile.TemporaryDirectory() as tmp,
     http.server.HTTPServer(("127.0.0.1", 0), Provider) as server,
@@ -176,7 +268,9 @@ with (
         entry.write_text(
             entry.read_text().replace(
                 "  return register(pi, getAgentDir());",
-                f'  pi.on("session_start", (e, ctx) => ctx.ui.notify("fixture {name} " + e.reason));\n  return register(pi, getAgentDir());',
+                f'  pi.on("session_start", (e, ctx) => ctx.ui.notify("fixture {name} " + e.reason));\n'
+                f'  pi.on("before_agent_start", (e) => ({{ systemPrompt: e.systemPrompt + "\\nFixture runtime {name}" }}));\n'
+                "  return register(pi, getAgentDir());",
             )
         )
     (root / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
@@ -218,6 +312,16 @@ with (
         if (event.model.id === "role-model") await ctx.ui.input("Fixture: finish model switch");
       });
     }\n""")
+    if GOAL is not None:
+        # Keep the running goal quiet until the approval and native reload. The
+        # fixture never sends a continuation; the goal extension does that.
+        sentinel.write_text("""export default function(pi) {
+          pi.on("before_agent_start", (event) => {
+            if (event.prompt?.startsWith("Create fixture goal")) {
+              pi.events.emit("pi-goal:busy", {source: "reload-fixture", count: 1});
+            }
+          });
+        }\n""")
     subprocess.run(["git", "init", "-q", str(work)], check=True)
     process = subprocess.Popen(
         [
@@ -231,6 +335,7 @@ with (
             "--no-mcp",
             "--no-context-files",
             "--approve",
+            *(["-e", str(GOAL)] if GOAL else []),
             "-e",
             str(sentinel),
             "-e",
@@ -252,6 +357,9 @@ with (
     )
     try:
         rpc = Rpc(process)
+        if GOAL is not None:
+            goal_continuity(rpc, b, select)
+            sys.exit(0)
         before = rpc.request("get_state")
         commands = rpc.request("get_commands")["commands"]
         assert sum(c["name"] == "peanut" for c in commands) == 1, commands

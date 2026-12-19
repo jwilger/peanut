@@ -6,6 +6,11 @@ Run `timeout 30s python -B eval/reload-pi.py` with repo dependencies installed. 
 
 Before implementation the probe failed because the model did not have a reload tool. Independent reviews led to further red/green checks: a second request opened another approval, approval interrupted manual setup or a role-model switch, a late accounting window or chat turn started during native reload, and a Yes reply on an outgoing session could start a second teardown. The probe exercises RPC behavior, not the visual layout of the TUI or any real installation. See [usage and rollback](../docs/releases.md#request-a-reload-from-chat).
 
+Two follow-up probes cover what that RPC run alone could not establish:
+
+- **Active goal:** `timeout 30s python -B eval/reload-pi.py /path/to/pi-goal-x/extensions/goal.ts` with pi-goal-x 0.37.1. The fixture creates a real goal under a disposable profile and holds its scheduler with the documented background-busy signal while A is running. After the owner approves the A → B reload, the reloaded goal extension dispatches its own checkpoint without a driver prompt or `/goal-resume`. The scripted provider checks B's runtime marker on that first automatic turn. `get_goal` returns the same active goal ID and objective; the fixture then pauses the goal and checks the same pi session ID and B's loaded path. Five scripted requests, no live inference. This tests restart of a settled continuation, not replay of an interrupted goal turn.
+- **Open review:** `timeout 35s python -B eval/setup-terminal.py fullscreen` opens a real personal settings review in the terminal. A fixture key starts a model turn while the review owns input; the mock provider calls `peanut_reload` and the trace records the setup refusal. The review remains interactive and neither settings file is written at that point. The fixture then exercises the existing review controls. No reload occurs during the run.
+
 ## Setup and handoff evaluations
 
 For the current setup conversation, see [terminal and live trials](../docs/setup-trial.md). Run `python eval/setup-terminal.py fullscreen` and `python eval/setup-terminal.py regular` from the checkout. The interview-specific setup scripts and tests described below are historical: use `f44ef10` for that candidate, not the current extension.

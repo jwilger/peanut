@@ -62,8 +62,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             self.send_error(400)
             return
-        name, result = script[len(turns)]
-        turns.append(name)
+        messages = [msg["content"] for msg in request["messages"] if msg["role"] == "user"]
+        probe = "Probe reload while reviewing" in json.dumps(messages[-1])
+        if probe:
+            name, result = "peanut_reload", {"action": "request"}
+        else:
+            name, result = script[len(turns)]
+            turns.append(name)
         if name:
             assert name in [t["function"]["name"] for t in request["tools"]]
             fn = {"name": name, "arguments": json.dumps(result)}
@@ -152,6 +157,24 @@ with tempfile.TemporaryDirectory() as tmp:
         ],
     }
     (agent / "models.json").write_text(json.dumps({"providers": {"mock": provider}}))
+    trace = root / "review-probe.jsonl"
+    hook = root / "review-probe.ts"
+    hook.write_text(f'''import {{ appendFileSync }} from "node:fs";
+export default function(pi) {{
+  function log(row) {{ appendFileSync({json.dumps(str(trace))}, JSON.stringify(row) + "\\n"); }}
+  pi.on("session_start", (event, ctx) => {{
+    log({{started: event.reason}});
+    ctx.ui.onTerminalInput((data) => {{
+      if (data !== "!") return;
+      pi.sendUserMessage("Probe reload while reviewing");
+      return {{consume: true}};
+    }});
+  }});
+  pi.on("tool_result", (event) => {{
+    if (event.toolName === "peanut_reload") log({{error: event.isError, content: event.content}});
+  }});
+}}
+''')
     cmd = [
         "env",
         "-i",
@@ -169,6 +192,8 @@ with tempfile.TemporaryDirectory() as tmp:
         "--no-context-files",
         "-e",
         str(repo),
+        "-e",
+        str(hook),
         "--model",
         route[0],
         "--tui-mode",
@@ -188,6 +213,18 @@ with tempfile.TemporaryDirectory() as tmp:
         screen("Valid correction ready.")
         send("/peanut review personal", "Enter")
         screen("personal file", "Home/End", "Esc: discuss")
+        send("!")
+        records = []
+        for _ in range(50):
+            records = [json.loads(line) for line in trace.read_text().splitlines()]
+            if len(records) > 1:
+                break
+            time.sleep(0.1)
+        assert len(records) == 2 and records[0] == {"started": "startup"}, records
+        assert records[1]["error"] and "Use /peanut done" in json.dumps(records[1]), records
+        screen("personal file", "Home/End", "Esc: discuss")
+        assert not personal.exists() and not project.exists()
+        print("PASS: model reload request refused inside the open setup review; no reload or write")
         send("Down")
         screen("file  2-")
         send("Up")
@@ -260,6 +297,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert json.loads(personal.read_text()) == {**json.loads(saved), "subscriptions": route}
         assert project.read_bytes() == saved_project
         send("/peanut done", "Enter")
+        assert [json.loads(line) for line in trace.read_text().splitlines()] == records
         assert len(turns) == len(script)
         print(
             "PASS: first setup, no-write defaults, discussion, revision, independent exact saves"
