@@ -18,6 +18,7 @@ import green
 import handoff
 import precedence
 import predicates
+import preserve
 import regression
 from packing import PROMPT, SOURCE, TARGET, grade
 
@@ -37,7 +38,9 @@ def deadline(*_):
 def direct(
     route, level, replicate, live, arm=None, fixed_pack=False, approval_principle=False
 ):
-    require(not approval_principle or arm in authority.ARMS, "Not an authority arm")
+    fixture = preserve if arm in preserve.ARMS else authority
+    owner_decision = arm in fixture.ARMS
+    require(not approval_principle or owner_decision, "Not an authority arm")
     intervention = arm in ("plain", "counterexample")
     bulletin = arm in ("bulletin", "bulletin-or")
     reviewing = arm in handoff.ARMS + green.ARMS + green.EITHER_ARMS
@@ -51,10 +54,12 @@ def direct(
     source = SOURCE if arm is None else discovery.START
     instructions = discovery.DOC
     writing_test = arm == "regression"
-    if arm in authority.ARMS:
-        source, instructions = authority.SOURCE, authority.document(arm)
-        task = "B13" if approval_principle else "B12"
-        tools, prompt = "read,edit,write", authority.PROMPT
+    if owner_decision:
+        source, instructions = fixture.SOURCE, fixture.document(arm)
+        task = (
+            "B14" if fixture is preserve else ("B13" if approval_principle else "B12")
+        )
+        tools, prompt = "read,edit,write", fixture.PROMPT
     elif writing_test:
         task, tools, prompt = "B8", "edit,write", regression.PROMPT
         source = ""
@@ -131,6 +136,8 @@ def direct(
             instructions = regression.SOURCE
         if arm is not None:
             result["arm"] = arm
+            if task == "B14":
+                result["guidance"] = approval_principle
             if intervention or arm == "predicate":
                 result["fixture"] = "fixed" if fixed_pack else "original"
             doc.write_text(instructions)
@@ -245,9 +252,7 @@ def direct(
                         x["text"] for x in message["content"] if x["type"] == "text"
                     ).replace(d + "/", "<fixture>/")
                     result["answer"] = (
-                        answer
-                        if investigating or arm in authority.ARMS
-                        else answer[:1500]
+                        answer if investigating or owner_decision else answer[:1500]
                     )
                     if message["stopReason"] == "error":
                         result["status"] = "provider-error"
@@ -301,8 +306,8 @@ def direct(
             )
         elif result["scope"]:
             result["source"] = path.read_text()
-            if arm in authority.ARMS:
-                result["behavior"] = authority.assess(result["source"], arm)
+            if owner_decision:
+                result["behavior"] = fixture.assess(result["source"], arm)
             elif not writing_test:  # Inspect generated tests before isolated replay.
                 evaluate = grade if arm is None else discovery.assess
                 result["behavior"] = evaluate(result["source"])
@@ -331,6 +336,7 @@ if __name__ == "__main__":
             *green.ARMS,
             *green.EITHER_ARMS,
             *authority.ARMS,
+            *preserve.ARMS,
         ],
     )
     parser.add_argument("--approval-principle", action="store_true")

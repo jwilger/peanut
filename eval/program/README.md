@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Does the approval paragraph help on a different decision when preserving existing behavior, not leaving a stub, is the safe choice? Keep expanding direct coverage in bounded batches.
+**Current question:** Expand B1 direct coverage to another verified subscription route. Then investigate missing finish signals with observed lifecycle events rather than inferring causes from work left behind.
+
+[B14 working default](preserve.md): all 16 direct/guided pairs produced identical correct files. The paragraph increased explicit handoffs from 0/8 to 4/8 on pending decisions, but did not improve the edits. We don't know whether extra questions helped the user. No guidance or permission change.
 
 [B13 approval paragraph](guidance.md): compared with a fresh direct repeat, the guided worker kept 6/8 unresolved choices open instead of 1/8. Requiring a clear handoff and truthful delivery reduces that to 3/8 vs 1/8, including a loss. Both variants implemented all eight approved policies. Test transfer before changing guidance.
 
