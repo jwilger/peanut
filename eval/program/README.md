@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** Investigate missing finish signals with observed lifecycle events rather than inferring causes from work left behind. Continue matrix coverage in bounded batches.
+**Current question:** Can controlled pi sessions distinguish an omitted finish from a rejected request followed by silence? Continue matrix coverage in bounded batches.
+
+[C1 worker lifecycle](finish.md): seven controlled streams through the child reader. Two local workers returned done; one recovered from a finish error within the same job. The three historical missing results remain unexplained. No change to acceptance rules.
 
 [Codex Sol 6.1](codex.md#sol-61--before-sampling): six correct B1 artifacts and six defensible reports. Five outgoing efforts: minimal and low sent the same effort but produced different correct solutions.
 
