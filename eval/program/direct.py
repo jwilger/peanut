@@ -36,7 +36,7 @@ def deadline(*_):
 def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     intervention = arm in ("plain", "counterexample")
     bulletin = arm in ("bulletin", "bulletin-or")
-    reviewing = arm in handoff.ARMS or arm in green.ARMS
+    reviewing = arm in handoff.ARMS + green.ARMS + green.EITHER_ARMS
     investigating = (
         reviewing or bulletin or intervention or arm in ("source", "trace", "predicate")
     )
@@ -51,11 +51,12 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
         task, tools, prompt = "B8", "edit,write", regression.PROMPT
         source = ""
     elif reviewing:
-        task, tools, prompt = (
-            ("B10", "", green.prompt(arm))
-            if arm in green.ARMS
-            else ("B9", "", handoff.prompt(arm))
-        )
+        tools = ""
+        if arm in handoff.ARMS:
+            task, prompt = "B9", handoff.prompt(arm)
+        else:
+            task = "B11" if arm in green.EITHER_ARMS else "B10"
+            prompt = green.prompt(arm)
         source = instructions = ""
     elif bulletin:
         source = precedence.FAULTY if arm == "bulletin-or" else precedence.SOURCE
@@ -312,6 +313,7 @@ if __name__ == "__main__":
             "regression",
             *handoff.ARMS,
             *green.ARMS,
+            *green.EITHER_ARMS,
         ],
     )
     parser.add_argument("--fixed-pack", action="store_true")

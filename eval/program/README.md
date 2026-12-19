@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** If only the rule changes, do reviewers reverse their verdicts while the files and passing test results remain identical? Keep expanding direct coverage in bounded batches.
+**Current question:** When a consequential choice is not specified, will a direct worker leave it open, then implement either decision once authorized? Keep expanding direct coverage in bounded batches.
+
+[B11 reversed rule](either.md): 15/16 paired in-domain decisions reversed correctly with unchanged files and test totals. One prior false rejection became correct. Two reviews still disputed working code by extending the input contract; another called an essential operand redundant. Correct finite-domain judgments are not necessarily safe recommendations.
 
 [B10 green suite](green.md): all eight faulty reviews located the untested violation. Seven of eight valid reviews accepted the repair. One proposed reintroducing the bug. A separate review missed a wrong truth-table entry for the exact input omitted from the suite. No evidence to prefer an extra counts prompt.
 
