@@ -36,6 +36,13 @@ import {
   submissionReplay,
 } from "./engineering-submission.mjs";
 
+import {
+  applicabilityPrompt,
+  applicabilityReplay,
+  checkApplicability,
+  scoreApplicability,
+} from "./engineering-applicability.mjs";
+
 const self = fileURLToPath(import.meta.url);
 const route = "openai/gpt-6.2-sol";
 const provider = "openai";
@@ -54,8 +61,14 @@ const coupledCase =
       : undefined;
 const auditedCase = caseName === "audited" || coupledCase !== undefined;
 const replayCase = caseName === "submission" || caseName === "submission-fresh";
+const applicabilityCase =
+  caseName === "applicability" || caseName === "applicability-fresh";
 assert.ok(
-  auditedCase || replayCase || caseName === "initial" || caseName === "fresh",
+  auditedCase ||
+    replayCase ||
+    applicabilityCase ||
+    caseName === "initial" ||
+    caseName === "fresh",
 );
 const { commands, files, paths, rules, prompt, oracle, test, check } =
   coupledCase ??
@@ -843,7 +856,33 @@ async function runSubmissionReplay() {
   console.error(`Replay wall: ${Math.round(performance.now() - start)} ms`);
 }
 
+async function runApplicabilityReplay() {
+  const fresh = caseName === "applicability-fresh";
+  const replay = applicabilityReplay(fresh);
+  if (mode === "--check") checkApplicability(replay);
+  for (const explicit of fresh ? [true, false] : [false, true]) {
+    const began = performance.now();
+    const reading = await runAssessor(
+      applicabilityPrompt(replay, explicit),
+      began,
+    );
+    if (reading.prepared) continue;
+    console.log(
+      JSON.stringify({
+        caseName,
+        explicit,
+        ...reading,
+        score: scoreApplicability(replay, reading.verdict),
+        throughCleanupMs: Math.round(performance.now() - began),
+      }),
+    );
+    assert.ok(reading.complete, "Incomplete or unmatched assessor reading");
+  }
+  console.error(`Replay wall: ${Math.round(performance.now() - start)} ms`);
+}
+
 if (child) await nested();
+else if (applicabilityCase) await runApplicabilityReplay();
 else if (replayCase) await runSubmissionReplay();
 else {
   if (mode === "--run") assert.equal(process.env.PEANUT_LIVE, "yes");
