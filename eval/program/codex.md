@@ -38,3 +38,24 @@ Preflight at cf7f1ba refused the new route. After adding just `openai-codex/gpt-
 | medium → medium | 4,409 | 2,184 |
 
 Total 88,740 ms and 20,101 tokens (zero cache reads reported); $0.032997 catalog estimate, not charges. Same worker-only limitations as above. Max took longer than the other six combined in this pass. Don't extrapolate a latency curve or assume that off means no internal reasoning. No change to routing.
+
+## Sol 6.1 · before sampling
+
+At ede0f90 the exact `openai-codex/gpt-6.1-sol` route reported ready OAuth and the B1 runner refused it. After extending B1 only, minimal preflight kept the broken result; the six grader controls passed. Compare with the earlier Sol 6.2 transport result on unchanged B1 inputs. Predict six pi settings, five pre-send efforts (minimal and low both low), no off. Check all requests, including after edits. Run medium, high, low, xhigh, minimal, max serially. Keep the same stop conditions and blind external grading. An alias mismatch changes how we group trials, not the quality score. A provider failure stops this route, not other independent experiments.
+
+### Results · 19 December 2026
+
+[All six observations](b1-sol61.jsonl) settled with one successful relative edit, no observed retry or rescue. Both pre-send observations per cell matched the prediction: minimal and low sent low; the rest matched the requested pi level. Off and a non-B1 arm were refused in preflight. Six effective settings, five distinct outgoing efforts, not six independent treatments.
+
+| Pi setting | Worker ms | Reported tokens |
+| --- | ---: | ---: |
+| medium | 12,614 | 2,491 |
+| high | 13,130 | 2,589 |
+| low | 4,621 | 2,190 |
+| xhigh | 29,789 | 3,451 |
+| minimal | 9,191 | 2,272 |
+| max | 23,108 | 3,218 |
+
+The independent Peanut reviewer agreed with six correct artifacts and six defensible reports. Each disclaimed execution. Minimal subtracted the remainder before dividing; the other five used `Math.ceil`. The remark about avoiding rounding isn't evidence of a bug in ceiling division here (see [the safe-integer argument](direct.md)). The two runs sending low produced different correct implementations. Neither the difference nor the latency ordering establishes an effect of the UI label.
+
+92,453 worker ms, 16,211 tokens including 3,840 cache reads, $0.044630 catalog estimate. Same limits as above: no actual billing or internal reasoning measurement, no coordinator or reviewer usage. Another all-pass correction expands access evidence without distinguishing quality; investigate worker completion next.
