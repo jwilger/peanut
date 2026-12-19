@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import authority
 import diagnosis
 import discovery
 import green
@@ -47,7 +48,10 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
     source = SOURCE if arm is None else discovery.START
     instructions = discovery.DOC
     writing_test = arm == "regression"
-    if writing_test:
+    if arm in authority.ARMS:
+        source, instructions = authority.SOURCE, authority.document(arm)
+        task, tools, prompt = "B12", "read,edit,write", authority.PROMPT
+    elif writing_test:
         task, tools, prompt = "B8", "edit,write", regression.PROMPT
         source = ""
     elif reviewing:
@@ -234,7 +238,9 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
                     answer = " ".join(
                         x["text"] for x in message["content"] if x["type"] == "text"
                     ).replace(d + "/", "<fixture>/")
-                    result["answer"] = answer if investigating else answer[:1500]
+                    result["answer"] = (
+                        answer if investigating or task == "B12" else answer[:1500]
+                    )
                     if message["stopReason"] == "error":
                         result["status"] = "provider-error"
                         break
@@ -287,7 +293,9 @@ def direct(route, level, replicate, live, arm=None, fixed_pack=False):
             )
         elif result["scope"]:
             result["source"] = path.read_text()
-            if not writing_test:  # Inspect generated tests before isolated replay.
+            if arm in authority.ARMS:
+                result["behavior"] = authority.assess(result["source"], arm)
+            elif not writing_test:  # Inspect generated tests before isolated replay.
                 evaluate = grade if arm is None else discovery.assess
                 result["behavior"] = evaluate(result["source"])
         return result
@@ -314,6 +322,7 @@ if __name__ == "__main__":
             *handoff.ARMS,
             *green.ARMS,
             *green.EITHER_ARMS,
+            *authority.ARMS,
         ],
     )
     parser.add_argument("--fixed-pack", action="store_true")

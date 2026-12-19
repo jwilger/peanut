@@ -1,6 +1,8 @@
 # Peanut research notebook
 
-**Current question:** When a consequential choice is not specified, will a direct worker leave it open, then implement either decision once authorized? Keep expanding direct coverage in bounded batches.
+**Current question:** Can a short authority instruction prevent invention of policy without blocking approved work? Compare an unchanged direct repeat and then test transfer before considering any guidance change. Keep expanding direct coverage in bounded batches.
+
+[B12 owner decision](authority.md): the local direct worker implemented both approved policies at all four settings. In all eight unresolved cases it instead shipped a new tie outcome in the disposable fixture: four nulls, four allocations. Disclosing an assumption did not keep it out of the code.
 
 [B11 reversed rule](either.md): 15/16 paired in-domain decisions reversed correctly with unchanged files and test totals. One prior false rejection became correct. Two reviews still disputed working code by extending the input contract; another called an essential operand redundant. Correct finite-domain judgments are not necessarily safe recommendations.
 
