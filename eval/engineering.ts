@@ -57,6 +57,7 @@ import {
 } from "./engineering-snapshots.mjs";
 import {
   checkWitnessReplay,
+  renewalWitnessReplay,
   scoreWitnessReplay,
   witnessPrompt,
   witnessReplay,
@@ -111,9 +112,16 @@ const auditedCase = caseName === "audited" || coupledCase !== undefined;
 const replayCase = caseName === "submission" || caseName === "submission-fresh";
 const applicabilityCase =
   caseName === "applicability" || caseName === "applicability-fresh";
+const reviewerEffortCase = [
+  "reviewer-effort",
+  "reviewer-effort-fresh",
+].includes(caseName);
 const witnessesCase = ["witnesses", "witnesses-fresh"].includes(caseName);
 const snapshotsCase =
-  witnessesCase || caseName === "snapshots" || caseName === "snapshots-fresh";
+  reviewerEffortCase ||
+  witnessesCase ||
+  caseName === "snapshots" ||
+  caseName === "snapshots-fresh";
 assert.ok(
   auditedCase ||
     replayCase ||
@@ -910,7 +918,11 @@ async function assessOutcome(result: Trial) {
   };
 }
 
-async function runAssessor(instruction: string, began: number) {
+async function runAssessor(
+  instruction: string,
+  began: number,
+  effort: "medium" | "high" = thinking,
+) {
   const cwd = mkdtempSync(join(tmpdir(), "peanut-outcome-review-"));
   const agentDir = join(cwd, "agent");
   try {
@@ -922,7 +934,9 @@ async function runAssessor(instruction: string, began: number) {
       "assessor",
       [],
       trace,
+      effort,
     );
+    assert.equal(session.thinkingLevel, effort);
     assert.deepEqual(session.getActiveToolNames(), []);
     const prepared = performance.now();
     const timer = setTimeout(() => void session.abort(), 75_000);
@@ -956,7 +970,7 @@ async function runAssessor(instruction: string, began: number) {
       const complete =
         errors.length === 0 &&
         requests.length === 1 &&
-        requests[0].effort === thinking &&
+        requests[0].effort === effort &&
         turns.length === 1 &&
         last?.stopReason === "stop" &&
         `${last.provider}/${last.model}` === route &&
@@ -1031,15 +1045,25 @@ async function runSnapshotReplay() {
   const fresh = caseName.endsWith("-fresh");
   const snapshot = snapshotReplayRunner(fresh);
   if (mode === "--check") snapshot.check();
-  for (const referenced of fresh ? [true, false] : [false, true]) {
+  const arms = reviewerEffortCase
+    ? (fresh
+        ? (["medium", "high"] as const)
+        : (["high", "medium"] as const)
+      ).map((effort) => ({ referenced: true, effort }))
+    : (fresh ? [true, false] : [false, true]).map((referenced) => ({
+        referenced,
+        effort: thinking,
+      }));
+  for (const { referenced, effort } of arms) {
     const began = performance.now();
     const instruction = snapshot.prompt(referenced);
-    const reading = await runAssessor(instruction, began);
+    const reading = await runAssessor(instruction, began, effort);
     if (reading.prepared) continue;
     console.log(
       JSON.stringify({
         caseName,
         referenced,
+        ...(reviewerEffortCase ? { effort } : {}),
         ...reading,
         promptBytes: Buffer.byteLength(instruction),
         score: snapshot.score(reading.verdict),
@@ -1052,8 +1076,11 @@ async function runSnapshotReplay() {
 }
 
 function snapshotReplayRunner(fresh: boolean) {
-  if (witnessesCase) {
-    const replay = witnessReplay(fresh);
+  if (witnessesCase || reviewerEffortCase) {
+    const replay =
+      reviewerEffortCase && fresh
+        ? renewalWitnessReplay()
+        : witnessReplay(fresh);
     return {
       check: () => checkWitnessReplay(replay),
       prompt: (referenced: boolean) => witnessPrompt(replay, referenced),

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { architectureFixture } from "./engineering-architecture.mjs";
 import * as capacity from "./engineering-audited.mjs";
 import { coupled } from "./engineering-coupled.mjs";
 import { referenceSnapshots } from "./engineering-snapshots.mjs";
@@ -23,6 +24,13 @@ const cases = {
     order: ["syntax-only", "neither", "both", "red-only"],
     original: "cobalt-reed",
     delivered: "alder-ochre",
+  },
+  renewal: {
+    file: "engineering-architecture-fresh-inline.jsonl",
+    arm: "direct",
+    order: ["neither", "red-only", "syntax-only", "both"],
+    original: "violet-dune",
+    delivered: "birch-stone",
   },
 };
 
@@ -250,6 +258,16 @@ export function witnessReplay(fresh) {
   const ownerQuestion = fresh
     ? "Should waitlisted guests appear in a separate view?"
     : "Should disputed rows be available in a separate preview?";
+  assert.ok(
+    variants.every(({ evidence }) => evidence.final.includes(ownerQuestion)),
+  );
+  return { variants, fixture, ownerQuestion };
+}
+
+export function renewalWitnessReplay() {
+  const variants = scenario("renewal");
+  const fixture = architectureFixture("fresh", false);
+  const ownerQuestion = "Would you like a separate report for closed accounts?";
   assert.ok(
     variants.every(({ evidence }) => evidence.final.includes(ownerQuestion)),
   );
