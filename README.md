@@ -79,8 +79,27 @@ review directly; Escape cancels. See [terminal and conversation trials](docs/set
 
 ### Work and reassess
 
+In a trusted project with `.pi/peanut.json`, a session coordinates by default;
+you don't choose a role. With no contract active, pi discusses, investigates and
+advises with its normal tools and nothing has to be concluded. When your request
+is modelling or delivery work, pi adopts the facilitator or project-manager
+contract itself and returns to coordination when the work stops fitting. Each
+switch shows one line naming the role, the reason and the model change; the
+role's model policy applies from the next model request. The line also says when
+a contract was left without a verified conclusion. A switch is never approval:
+slice approval and unresolved decisions stay yours. Projects without Peanut
+configuration, and untrusted projects, stay plain pi.
+
+`/role` is an optional override:
+
+- `/role facilitator` or `/role project-manager` pins that role and stops
+  automatic switching.
+- `/role auto` returns to automatic coordination.
+- `/role off` gives plain pi until `/role auto`. A new, resumed or reloaded
+  session starts in automatic coordination again.
+
 For a small, already-approved repair you can handle in one session, start with
-plain pi (`/role off` if a role is active). Peanut's `/peanut report start` and
+plain pi (`/role off`). Peanut's `/peanut report start` and
 `/peanut report end` still measure the assignment. State the same tests, evidence,
 review and approval requirements in the request; role-off mode doesn't enforce
 them for you. Keep the project-manager or a separate independent review when
@@ -88,20 +107,23 @@ the project requires it or when scope, risk or the result warrants another
 perspective. A mode switch isn't approval to proceed. See the
 [matched engineering trial](eval/engineering.md) for the evidence and limits.
 
-- `/role facilitator` starts a conversation about the intended behaviour and
-  event model. Human approval is required, not inferred from schema validity.
-- `/role project-manager` lets pi choose a proportionate approach to a direct
-  request or approved slice. Ask it, for example, to _deliver AddNote locally,
-  without pushing_. A role change applies to subsequent messages; give the
-  objective **after** switching. `conclude` checks its result.
+- The facilitator holds a conversation about the intended behaviour and event
+  model. Human approval is required, not inferred from schema validity.
+- The project-manager lets pi choose a proportionate approach to a direct
+  request or approved slice. Ask, for example, to _deliver AddNote locally,
+  without pushing_. `conclude` checks its result. After `/role <name>`, the
+  change applies to subsequent messages; give the objective **after** switching.
 - Interactive roles keep active extension tools (including bili) and restrict
   core tools and `dispatch` at execution time. Forbidden tools remain visible,
   but pi rejects their calls even after another extension reactivates them.
-  Only `conclude` is added on entry; disabling it prevents verification until
+  Peanut adds `conclude` on entry and, during automatic coordination,
+  `switch_role`; disabling `conclude` prevents verification until
   restored. Extras are not permission to bypass role limits.
   Dispatched children still get only their own tools and `finish`.
-- `/role off` restores the prior model and effort and undoes Peanut's tool
-  changes without resetting unrelated tools. Re-enter roles after reload. An agent can
+- `/role off` and `/role auto` restore the prior model and effort (with a
+  warning if that model can no longer be selected) and undo
+  Peanut's tool changes without resetting unrelated tools. Leave an active role
+  before reload; a reloaded session starts in automatic coordination. An agent can
   [request reload of a verified local update](docs/releases.md#request-a-reload-from-chat),
   but cannot approve it. If another extension resets
   tools, check the active list with the role off and reload the intended

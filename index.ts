@@ -209,9 +209,18 @@ export function register(
     | {
         role: Role;
         base: Awaited<ReturnType<typeof snapshot>>;
+        // True only while nothing has changed since a verified conclude.
+        concluded: boolean;
         // Session history stays in pi; only a scoped agreement leaves the session.
       }
     | undefined;
+  // auto: the agent adopts and leaves contracts in a configured project.
+  // pinned: the user chose a role with /role. off: plain pi.
+  let mode: "auto" | "pinned" | "off" = "auto";
+  const coordinating = (ctx: ExtensionContext) =>
+    mode === "auto" &&
+    ctx.isProjectTrusted() &&
+    existsSync(join(ctx.cwd, CONFIG_DIR_NAME, "peanut.json"));
   let original:
     | {
         model: ExtensionContext["model"];
@@ -239,29 +248,39 @@ export function register(
     "bash",
     "dispatch",
   ]);
+  const readOnly = new Set([
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "conclude",
+    "switch_role",
+  ]);
   pi.on("tool_call", ({ toolName, input }, ctx) => {
     const blocked = chat.block(toolName, input, ctx);
     if (blocked) return blocked;
-    if (
-      active &&
-      managed.has(toolName) &&
-      !active.role.tools.includes(toolName)
-    )
+    if (!active) return;
+    // Anything that may change the work invalidates an earlier conclusion,
+    // including dispatch and tools from other extensions.
+    if (!readOnly.has(toolName)) active.concluded = false;
+    if (!managed.has(toolName)) return;
+    if (!active.role.tools.includes(toolName))
       return {
         block: true,
-        reason: `${active.role.name} cannot use ${toolName}. Switch roles or use /role off between turns.`,
+        reason:
+          mode === "auto"
+            ? `${active.role.name} cannot use ${toolName}. Dispatch the work or ask the user; use switch_role only if the request itself no longer fits this contract.`
+            : `${active.role.name} cannot use ${toolName}. Switch roles or use /role off between turns.`,
       };
   });
-  let addedConclude = false;
-  function applyTools(role?: Role) {
+  const added = new Set<string>();
+  function setTool(name: string, on: boolean) {
     const tools = new Set(pi.getActiveTools());
-    if (role && !active && !tools.has("conclude")) {
-      addedConclude = true;
-      pi.setActiveTools([...tools, "conclude"]);
-    } else if (!role && addedConclude) {
-      addedConclude = false;
-      if (tools.delete("conclude")) pi.setActiveTools([...tools]);
-    }
+    if (on && !tools.has(name)) {
+      added.add(name);
+      pi.setActiveTools([...tools, name]);
+    } else if (!on && added.delete(name) && tools.delete(name))
+      pi.setActiveTools([...tools]);
   }
   pi.registerCommand("peanut", {
     description:
@@ -336,21 +355,23 @@ export function register(
       else console.error(text);
     },
   });
-  async function switchRole(name: string, ctx: ExtensionCommandContext) {
-    if (name.trim() === "off") {
-      if (original) {
-        if (original.model) await pi.setModel(original.model);
-        pi.setThinkingLevel(original.thinking ?? "off");
-        applyTools();
-      }
-      original = undefined;
-      active = undefined;
-      ctx.ui.setStatus("peanut", undefined);
-      return;
+  // Returns a warning when the prior model could not be restored; the role's
+  // model and thinking level then stay rather than mixing the two.
+  async function leave(ctx: ExtensionContext) {
+    let warning: string | undefined;
+    if (original) {
+      if (original.model && !(await pi.setModel(original.model)))
+        warning = `Could not restore ${label(original.model)}; the model is still ${label(ctx.model)}.`;
+      else pi.setThinkingLevel(original.thinking ?? "off");
     }
-    const role = roles.get(name.trim());
-    if (!role || role.mode !== "interactive")
-      throw new Error("Use facilitator, project-manager or off");
+    setTool("conclude", false);
+    original = undefined;
+    active = undefined;
+    ctx.ui.setStatus("peanut", undefined);
+    return warning;
+  }
+  // Changes nothing unless the role's model can be selected.
+  async function enter(role: Role, ctx: ExtensionContext) {
     const s = settings(ctx, agentDir),
       pick = s.choose(role),
       base = await snapshot(ctx.cwd);
@@ -363,19 +384,41 @@ export function register(
     };
     if (!model || !(await pi.setModel(model)))
       throw new Error(`Unavailable: ${pick.model}`);
-    if (pick.model !== s.current)
+    original ??= before;
+    if (!active) setTool("conclude", true);
+    active = { role, base, concluded: false };
+    pi.setThinkingLevel(pick.thinking);
+    ctx.ui.setStatus("peanut", role.name);
+    return { from: s.current, to: pick.model, thinking: pick.thinking };
+  }
+  async function switchRole(name: string, ctx: ExtensionCommandContext) {
+    const choice = name.trim();
+    if (choice === "off" || choice === "auto") {
+      const warning = await leave(ctx);
+      if (warning) ctx.ui.notify(warning, "warning");
+      mode = choice;
+      setTool("switch_role", coordinating(ctx));
+      if (choice === "auto" && !coordinating(ctx))
+        ctx.ui.notify(
+          "Automatic coordination needs a trusted project with Peanut configuration (/peanut init).",
+          "info",
+        );
+      return;
+    }
+    const role = roles.get(choice);
+    if (!role || role.mode !== "interactive")
+      throw new Error("Use facilitator, project-manager, auto or off");
+    const { from, to } = await enter(role, ctx);
+    if (from !== to)
       ctx.ui.notify(
         "Model changed; consider a fresh session to limit cache misses",
         "info",
       );
-    original ??= before;
-    applyTools(role);
-    active = { role, base };
-    pi.setThinkingLevel(pick.thinking);
-    ctx.ui.setStatus("peanut", role.name);
+    mode = "pinned";
+    setTool("switch_role", false);
   }
   pi.registerCommand("role", {
-    description: "facilitator | project-manager | off",
+    description: "facilitator | project-manager | auto | off",
     handler: async (name, ctx) => {
       if (reload.inProgress(ctx)) return reload.notifyBusy(ctx);
       if (!ctx.isIdle()) throw new Error("Switch roles between turns");
@@ -387,18 +430,117 @@ export function register(
       }
     },
   });
-  pi.on("before_agent_start", (event) => {
+  const contract = (role: Role) =>
+    role.prompt +
+    `\nCore and dispatch tools allowed: ${role.tools.join(", ")}. Session extras do not authorize bypassing these limits. ` +
+    "For dispatch and conclude, supply purpose, decision and limits from the human agreement, including what an assent referred to. Keep private asides out. Ask if uncertain. Refuse unmet preconditions with reasons. Call conclude before claiming completion; re-evaluate failed checks.";
+  const requires = (role: Role) =>
+    `Completion requires: ${role.post.map((p) => p.say).join(" ")}`;
+  const interactive = [...roles.values()].filter(
+    (r) => r.mode === "interactive",
+  );
+  const coordination = [
+    "Peanut coordination. This project is configured for Peanut and no role contract is active. Discuss, investigate, review and advise with your normal tools; that work needs no contract, and conclude is unavailable until you adopt one. Use dispatch for bounded work that benefits from an independent worker or reviewer.",
+    "Adopt a contract with switch_role, before changing files or dispatching the work, when the request is that role's work:",
+    ...interactive.map(
+      (r) =>
+        `- ${r.name}: ${r.description} Tools: ${r.tools.join(", ")}. ${requires(r)}`,
+    ),
+    "Work that changes behaviour needs project-manager, including when you would dispatch it. A small edit the user has already approved that needs neither tests nor a commit may be made without a contract. If no contract's completion requirements fit the request, stay without one. Call switch_role coordinator when the request itself stops fitting the active contract; failing checks are not a reason to leave, report them. Switching changes the session model, so don't switch back and forth within a task. Adopting a contract is not user approval: slice approval and unresolved decisions remain the user's. The user can override with /role.",
+  ].join("\n");
+  const leaving =
+    "Automatic coordination: when the request itself no longer fits this contract, call switch_role with another role or coordinator. Failing checks are not a reason to leave; report them. The user is told when a contract is left without a verified conclusion.";
+  pi.on("before_agent_start", (event, ctx) => {
     const guidance = chat.guidance();
-    if (guidance) return { systemPrompt: event.systemPrompt + "\n" + guidance };
-    if (!active) return;
-    return {
-      systemPrompt:
-        event.systemPrompt +
-        "\n" +
-        active.role.prompt +
-        `\nCore and dispatch tools allowed: ${active.role.tools.join(", ")}. Session extras do not authorize bypassing these limits. ` +
-        "For dispatch and conclude, supply purpose, decision and limits from the human agreement, including what an assent referred to. Keep private asides out. Ask if uncertain. Refuse unmet preconditions with reasons. Call conclude before claiming completion; re-evaluate failed checks.",
-    };
+    if (guidance) {
+      setTool("switch_role", false);
+      return { systemPrompt: event.systemPrompt + "\n" + guidance };
+    }
+    const auto = coordinating(ctx);
+    setTool("switch_role", auto);
+    if (active)
+      return {
+        systemPrompt:
+          event.systemPrompt +
+          "\n" +
+          contract(active.role) +
+          (mode === "auto" ? "\n" + leaving : ""),
+      };
+    if (auto) return { systemPrompt: event.systemPrompt + "\n" + coordination };
+  });
+  const label = (model: ExtensionContext["model"]) =>
+    model ? `${model.provider}/${model.id}` : "unknown model";
+  pi.registerTool({
+    name: "switch_role",
+    label: "Switch role",
+    defaultActive: false,
+    executionMode: "sequential",
+    description: `Adopt a role contract for this session (${interactive.map((r) => r.name).join(", ")}) or return to coordination (coordinator). The user sees every switch.`,
+    parameters: Type.Object({
+      role: Type.String(),
+      reason: Type.String({
+        description: "One short clause shown to the user",
+      }),
+    }),
+    async execute(_, { role: name, reason }, _signal, _update, ctx) {
+      if (mode === "pinned")
+        throw new Error(
+          "The user pinned this role with /role. Ask the user to change it.",
+        );
+      if (chat.guidance())
+        throw new Error("Finish setup (/peanut done) before switching roles.");
+      if (!coordinating(ctx))
+        throw new Error(
+          "Automatic role switching is not active here. Ask the user.",
+        );
+      const target = name === "coordinator" ? undefined : roles.get(name);
+      if (name !== "coordinator" && target?.mode !== "interactive")
+        throw new Error("Use facilitator, project-manager or coordinator");
+      const reply = (text: string) => ({
+        content: [{ type: "text" as const, text }],
+        details: {},
+      });
+      const idle =
+        "No contract is active. Discuss, investigate and advise with your normal tools; conclude is unavailable.";
+      if (active?.role === target)
+        return reply(target ? `${target.name} is already active.` : idle);
+      const say = (text: string, level: "info" | "warning" = "info") =>
+        ctx.hasUI ? ctx.ui.notify(text, level) : console.error(text);
+      const why = reason.replace(/\s+/g, " ").trim().slice(0, 160);
+      const left = active
+        ? `left ${active.role.name} ${active.concluded ? "after" : "without"} a verified conclusion; `
+        : "";
+      const models = (from: string, to: string, thinking: string) =>
+        `Model ${from === to ? `${to} unchanged` : `${from} → ${to}`}, thinking ${thinking}, from the next model request.`;
+      roleChanges++;
+      try {
+        if (!target) {
+          const from = label(ctx.model),
+            thinking = original?.thinking ?? "off";
+          const warning = await leave(ctx);
+          const line = `Peanut: ${left}back to coordination (${why}). ${warning ?? models(from, label(ctx.model), thinking)}`;
+          say(line, warning ? "warning" : "info");
+          return reply(`${line}\n${idle}`);
+        }
+        let change;
+        try {
+          change = await enter(target, ctx);
+        } catch (error) {
+          say(
+            `Peanut: did not adopt ${target.name}: ${error instanceof Error ? error.message : error}. ${active ? `${active.role.name} remains active.` : "No contract is active."}`,
+            "warning",
+          );
+          throw error;
+        }
+        const line = `Peanut: ${left}adopted ${target.name} (${why}). ${models(change.from, change.to, change.thinking)}`;
+        say(line);
+        return reply(
+          `${line}\n\n${contract(target)}\n${requires(target)}\n${leaving}`,
+        );
+      } finally {
+        roleChanges--;
+      }
+    },
   });
   const names = [...roles.values()]
     .filter((r) => r.mode === "dispatched" && r.verify === "independent")
@@ -475,8 +617,11 @@ export function register(
         boundary: ctx.cwd,
         result: role.description,
       };
-      return response(
-        await accounting.track(ctx, "conclude", role.name, async (record) => {
+      const result = await accounting.track(
+        ctx,
+        "conclude",
+        role.name,
+        async (record) => {
           const config = toolSettings(ctx, agentDir);
           if (config instanceof ConfigurationError)
             return { status: "refused", summary: config.message };
@@ -491,9 +636,10 @@ export function register(
             undefined,
             record,
           );
-        }),
-        true,
+        },
       );
+      if (active?.role === role) active.concluded = result.status === "done";
+      return response(result, true);
     },
   });
 }

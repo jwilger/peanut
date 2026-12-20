@@ -28,16 +28,28 @@ function fixture(t: import("node:test").TestContext, execute?: typeof run) {
     contextWindow: 64000,
     maxTokens: 8192,
   };
+  const strong = { ...model, id: "strong" };
+  const notes: string[] = [];
+  const selected: string[] = [];
+  const thinking: string[] = [];
+  const harness = { acceptsModel: true };
   const ctx = {
     cwd,
     model,
+    hasUI: true,
     isIdle: () => true,
     isProjectTrusted: () => true,
-    modelRegistry: { getAvailable: () => [model] },
-    ui: { setStatus() {}, notify() {} },
+    modelRegistry: { getAvailable: () => [model, strong] },
+    ui: {
+      setStatus() {},
+      notify(text: string) {
+        notes.push(text);
+      },
+    },
   } as unknown as ExtensionCommandContext;
   let tools = ["read", "bash", "compress", "calendar", "dispatch"];
   let role!: Parameters<ExtensionAPI["registerCommand"]>[1];
+  let peanut!: typeof role;
   type Handler = (
     id: string,
     params: Record<string, string>,
@@ -50,20 +62,33 @@ function fixture(t: import("node:test").TestContext, execute?: typeof run) {
   }>;
   const handlers = new Map<string, Handler>();
   const briefs: unknown[] = [];
-  const events = new Map<string, (event: unknown) => unknown>();
+  const events = new Map<
+    string,
+    (event: unknown, context?: typeof ctx) => unknown
+  >();
   register(
     {
       registerCommand(name: string, command: typeof role) {
         if (name === "role") role = command;
+        if (name === "peanut") peanut = command;
       },
-      on(name: string, fn: (event: unknown) => unknown) {
+      on(name: string, fn: (event: unknown, context?: typeof ctx) => unknown) {
         events.set(name, fn);
       },
       registerTool(tool: { name: string; execute: Handler }) {
         handlers.set(tool.name, tool.execute);
       },
-      setThinkingLevel() {},
-      setModel: async () => true,
+      setThinkingLevel(level: string) {
+        thinking.push(level);
+      },
+      sendUserMessage() {},
+      sendMessage() {},
+      setModel: async (next: typeof model) => {
+        if (!harness.acceptsModel) return false;
+        selected.push(`${next.provider}/${next.id}`);
+        (ctx as unknown as { model: typeof model }).model = next;
+        return true;
+      },
       getActiveTools: () => [...tools],
       setActiveTools: (next: string[]) => {
         tools = next;
@@ -79,8 +104,14 @@ function fixture(t: import("node:test").TestContext, execute?: typeof run) {
   return {
     ctx,
     role,
+    peanut,
     briefs,
     events,
+    notes,
+    selected,
+    thinking,
+    harness,
+    handlers,
     call: (name: string, args: Record<string, string>) =>
       handlers.get(name)!("id", args, undefined, undefined, ctx),
     get tools() {
@@ -506,4 +537,283 @@ test("interactive roles preserve live session tools without activating excluded 
   f.tools = ["read"];
   await role.handler("off", ctx);
   expectTools("read");
+});
+
+function configure(cwd: string, strongModel = true) {
+  mkdirSync(join(cwd, ".pi"), { recursive: true });
+  writeFileSync(
+    join(cwd, ".pi", "peanut.json"),
+    JSON.stringify({ checks: { test: "true", static: "true" } }),
+  );
+  // The fixture's agent directory is the project directory.
+  if (strongModel)
+    writeFileSync(
+      join(cwd, "peanut.json"),
+      JSON.stringify({ capability: { strong: ["fixture/strong"] } }),
+    );
+}
+type Started = { systemPrompt: string } | undefined;
+const blocks = (f: ReturnType<typeof fixture>, toolName: string) =>
+  (f.events.get("tool_call")?.({ toolName }, f.ctx) as { block?: boolean })
+    ?.block === true;
+const start = (f: ReturnType<typeof fixture>, prompt: string) =>
+  f.events.get("before_agent_start")!(
+    { messageType: "user", prompt, systemPrompt: "base" },
+    f.ctx,
+  ) as Started;
+
+test("a configured, trusted project coordinates by default without a contract", async (t) => {
+  const f = fixture(t);
+  configure(f.ctx.cwd);
+  const prompt = start(f, "Review our authentication ADRs with me")!;
+  assert.match(prompt.systemPrompt, /^base\n/);
+  assert.match(prompt.systemPrompt, /no role contract is active/i);
+  assert.match(prompt.systemPrompt, /facilitator: .*The event model validates/);
+  assert.match(prompt.systemPrompt, /project-manager: .*The test suite passes/);
+  assert.ok(f.tools.includes("switch_role"));
+  assert.ok(!f.tools.includes("conclude"));
+  for (const tool of ["read", "bash", "edit", "write", "dispatch"])
+    assert.equal(blocks(f, tool), false, tool);
+  await assert.rejects(
+    f.call("conclude", { summary: "discussion finished" }),
+    /No interactive role/,
+  );
+  assert.deepEqual(f.selected, []);
+  assert.deepEqual(f.notes, []);
+});
+
+test("projects without Peanut configuration, and untrusted projects, stay plain pi", async (t) => {
+  for (const scenario of ["unconfigured", "untrusted"] as const) {
+    await t.test(scenario, async (t) => {
+      const f = fixture(t);
+      if (scenario === "untrusted") {
+        configure(f.ctx.cwd);
+        (f.ctx as { isProjectTrusted: () => boolean }).isProjectTrusted = () =>
+          false;
+      }
+      const before = [...f.tools];
+      assert.equal(start(f, "Implement the report"), undefined);
+      assert.deepEqual(f.tools, before);
+      await assert.rejects(
+        f.call("switch_role", { role: "project-manager", reason: "work" }),
+        /not active/,
+      );
+      assert.deepEqual(f.tools, before);
+      assert.deepEqual(f.selected, []);
+      assert.equal(start(f, "Continue"), undefined);
+    });
+  }
+});
+
+test("the agent adopts and leaves a contract with one visible line each", async (t) => {
+  const f = fixture(t);
+  configure(f.ctx.cwd);
+  start(f, "Implement the approved export slice");
+  const adopted = await f.call("switch_role", {
+    role: "project-manager",
+    reason: "The user asked to deliver the approved export slice",
+  });
+  assert.equal(f.notes.length, 1);
+  assert.match(
+    f.notes[0],
+    /project-manager.*fixture\/model → fixture\/strong.*thinking medium/,
+  );
+  assert.match(f.notes[0], /next model request/);
+  assert.match(f.notes[0], /approved export slice/);
+  assert.deepEqual(f.selected, ["fixture/strong"]);
+  assert.equal(f.thinking.at(-1), "medium");
+  // The contract reaches the model now, not only at the next user turn.
+  assert.match(adopted.content[0].text, /Preserve the purpose/);
+  assert.match(adopted.content[0].text, /The work is committed/);
+  assert.match(adopted.content[0].text, /Call conclude before claiming/);
+  assert.ok(f.tools.includes("conclude"));
+  // The next turn carries the same contract as /role project-manager does.
+  const pinned = fixture(t);
+  configure(pinned.ctx.cwd);
+  await pinned.role.handler("project-manager", pinned.ctx);
+  const viaCommand = start(pinned, "Continue")!.systemPrompt;
+  const viaAgent = start(f, "Continue")!.systemPrompt;
+  assert.ok(viaAgent.startsWith(viaCommand));
+  assert.match(viaAgent.slice(viaCommand.length), /switch_role/);
+
+  const agreement = {
+    purpose: "Deliver the export slice",
+    decision: "Implement the approved export slice",
+    limits: "No schema changes",
+  };
+  await f.call("switch_role", { role: "facilitator", reason: "Model refunds" });
+  assert.equal(f.notes.length, 2);
+  assert.match(
+    f.notes[1],
+    /left project-manager without a verified conclusion/,
+  );
+  assert.match(f.notes[1], /adopted facilitator/);
+  assert.equal(blocks(f, "bash"), true);
+  assert.equal(blocks(f, "read"), false);
+  assert.equal(f.thinking.at(-1), "high");
+  assert.equal(
+    (await f.call("conclude", { summary: "slices approved", ...agreement }))
+      .details.status,
+    "done",
+  );
+  assert.match((f.briefs[0] as { result: string }).result, /model and approve/);
+
+  const left = await f.call("switch_role", {
+    role: "coordinator",
+    reason: "The user wants to discuss hosting",
+  });
+  assert.equal(f.notes.length, 3);
+  assert.match(f.notes[2], /left facilitator after a verified conclusion/);
+  assert.match(f.notes[2], /fixture\/strong → fixture\/model/);
+  assert.match(left.content[0].text, /No contract is active/i);
+  assert.equal(f.selected.at(-1), "fixture/model");
+  assert.ok(!f.tools.includes("conclude"));
+  assert.equal(blocks(f, "bash"), false);
+  assert.match(
+    start(f, "Hosting?")!.systemPrompt,
+    /no role contract is active/i,
+  );
+});
+
+test("a switch that cannot be applied is reported and changes nothing", async (t) => {
+  const f = fixture(t);
+  configure(f.ctx.cwd);
+  start(f, "Implement the export");
+  f.harness.acceptsModel = false;
+  const tools = [...f.tools];
+  await assert.rejects(
+    f.call("switch_role", { role: "project-manager", reason: "Deliver" }),
+    /Unavailable: fixture\/strong/,
+  );
+  assert.equal(f.notes.length, 1);
+  assert.match(
+    f.notes[0],
+    /did not adopt project-manager.*No contract is active/i,
+  );
+  assert.deepEqual(f.tools, tools);
+  assert.equal(blocks(f, "bash"), false);
+  assert.match(start(f, "Again")!.systemPrompt, /no role contract is active/i);
+  await assert.rejects(
+    f.call("switch_role", { role: "implementer", reason: "Deliver" }),
+    /facilitator, project-manager or coordinator/,
+  );
+});
+
+test("/role pins a role, /role auto returns to coordination and /role off gives plain pi", async (t) => {
+  const f = fixture(t);
+  configure(f.ctx.cwd);
+  start(f, "Hello");
+  await f.role.handler("project-manager", f.ctx);
+  assert.ok(!f.tools.includes("switch_role"));
+  assert.ok(f.tools.includes("conclude"));
+  assert.deepEqual(f.selected, ["fixture/strong"]);
+  const pinned = start(f, "Implement")!.systemPrompt;
+  assert.match(pinned, /Preserve the purpose/);
+  assert.doesNotMatch(pinned, /switch_role/);
+  await assert.rejects(
+    f.call("switch_role", { role: "coordinator", reason: "Discussion" }),
+    /pinned/,
+  );
+  assert.ok(f.tools.includes("conclude"));
+
+  await f.role.handler("auto", f.ctx);
+  assert.equal(f.selected.at(-1), "fixture/model");
+  assert.ok(!f.tools.includes("conclude"));
+  assert.match(
+    start(f, "Discuss")!.systemPrompt,
+    /no role contract is active/i,
+  );
+  assert.ok(f.tools.includes("switch_role"));
+
+  await f.call("switch_role", { role: "facilitator", reason: "Model it" });
+  await f.role.handler("off", f.ctx);
+  assert.equal(f.selected.at(-1), "fixture/model");
+  assert.equal(start(f, "Anything"), undefined);
+  assert.ok(!f.tools.includes("switch_role"));
+  assert.ok(!f.tools.includes("conclude"));
+  assert.equal(blocks(f, "bash"), false);
+  await assert.rejects(
+    f.call("switch_role", { role: "facilitator", reason: "Model it" }),
+    /not active/,
+  );
+  await assert.rejects(f.role.handler("implementer", f.ctx), /auto or off/);
+});
+
+test("work after a verified conclusion is shown as unverified when the contract is left", async (t) => {
+  for (const toolName of ["dispatch", "calendar"]) {
+    const f = fixture(t);
+    configure(f.ctx.cwd);
+    start(f, "Model refunds");
+    await f.call("switch_role", {
+      role: "facilitator",
+      reason: "Model refunds",
+    });
+    await f.call("conclude", {
+      summary: "slices approved",
+      purpose: "Model refunds",
+      decision: "Approve the refund slices",
+      limits: "None",
+    });
+    assert.equal(blocks(f, "read"), false);
+    assert.equal(blocks(f, toolName), false);
+    await f.call("switch_role", { role: "coordinator", reason: "Discuss" });
+    assert.match(
+      f.notes.at(-1)!,
+      /left facilitator without a verified conclusion/,
+      toolName,
+    );
+  }
+});
+
+test("leaving a contract does not claim a model restore that failed", async (t) => {
+  const f = fixture(t);
+  configure(f.ctx.cwd);
+  start(f, "Implement the approved export slice");
+  await f.call("switch_role", { role: "project-manager", reason: "Deliver" });
+  f.harness.acceptsModel = false;
+  const left = await f.call("switch_role", {
+    role: "coordinator",
+    reason: "Discuss hosting",
+  });
+  assert.equal(f.notes.length, 2);
+  assert.match(f.notes[1], /back to coordination/);
+  assert.match(f.notes[1], /could not restore fixture\/model/i);
+  assert.match(f.notes[1], /still fixture\/strong/);
+  assert.doesNotMatch(f.notes[1], /→ fixture\/model/);
+  assert.match(left.content[0].text, /could not restore fixture\/model/i);
+  assert.equal(blocks(f, "bash"), false);
+  assert.ok(!f.tools.includes("conclude"));
+
+  const off = fixture(t);
+  configure(off.ctx.cwd);
+  await off.role.handler("project-manager", off.ctx);
+  off.harness.acceptsModel = false;
+  await off.role.handler("off", off.ctx);
+  assert.match(off.notes.at(-1)!, /could not restore fixture\/model/i);
+});
+
+test("setup chat cannot switch roles", async (t) => {
+  const f = fixture(t);
+  configure(f.ctx.cwd);
+  start(f, "Hello");
+  assert.ok(f.tools.includes("switch_role"));
+  await f.peanut.handler("setup Help me choose defaults", f.ctx);
+  await assert.rejects(
+    f.call("switch_role", { role: "project-manager", reason: "Deliver" }),
+    /setup/i,
+  );
+  assert.deepEqual(f.selected, []);
+  assert.ok(!f.tools.includes("conclude"));
+  start(f, "Continue setup");
+  assert.ok(!f.tools.includes("switch_role"));
+});
+
+test("an adopted contract can still be left after another extension resets tools", async (t) => {
+  const f = fixture(t);
+  configure(f.ctx.cwd);
+  start(f, "Model refunds");
+  await f.call("switch_role", { role: "facilitator", reason: "Model refunds" });
+  f.tools = ["read", "bash"];
+  start(f, "Continue");
+  assert.ok(f.tools.includes("switch_role"));
 });
