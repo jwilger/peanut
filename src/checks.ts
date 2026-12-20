@@ -120,10 +120,7 @@ export async function worktreeFiles(cwd: string) {
           throw error;
         },
       );
-      if (actual === undefined) {
-        files.set(name, "deleted");
-        continue;
-      }
+      if (actual === undefined) continue;
       if (actual !== parent)
         throw new Error("Cannot compare through a symlink");
       parents.add(parent);
@@ -132,10 +129,8 @@ export async function worktreeFiles(cwd: string) {
       if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
       throw error;
     });
-    if (!entry) {
-      files.set(name, "deleted");
-      continue;
-    }
+    // A missing path is absent regardless of whether its deletion is staged.
+    if (!entry) continue;
     if (!entry.isFile())
       throw new Error("Cannot compare non-regular worktree path");
     const file = await open(

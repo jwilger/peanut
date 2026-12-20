@@ -310,6 +310,8 @@ test("dispatch reports whether work remains after a child exits without finish",
     ["edited", /Changes detected since dispatch; they are unverified/],
     ["line-endings", /Changes detected since dispatch; they are unverified/],
     ["unchanged", /No changes detected since dispatch/],
+    ["staged-existing-deletion", /No changes detected since dispatch/],
+    ["worker-deletion", /Changes detected since dispatch; they are unverified/],
     ["unknown", /Whether files changed since dispatch is unknown/],
     ["hidden-edit", /Changes detected since dispatch; they are unverified/],
     ["revealed-edit", /No changes detected since dispatch/],
@@ -344,6 +346,7 @@ test("dispatch reports whether work remains after a child exits without finish",
       execFileSync("git", ["add", "partial.txt"], { cwd: ctx.cwd });
       if (scenario === "revealed-edit")
         writeFileSync(partial, "previous hidden work\n");
+      if (scenario === "staged-existing-deletion") rmSync(partial);
       if (scenario === "hidden-edit" || scenario === "revealed-edit")
         execFileSync(
           "git",
@@ -362,6 +365,8 @@ ${edited ? "fs.writeFileSync('partial.txt', 'worker edit\\n');" : ""}
 ${scenario === "line-endings" ? "fs.writeFileSync('partial.txt', 'original bytes\\r\\n');" : ""}
 ${scenario === "revealed-edit" ? "require('node:child_process').execFileSync('git', ['update-index', '--no-assume-unchanged', 'partial.txt']);" : ""}
 ${scenario === "unknown" ? "fs.writeFileSync('.git/index', 'cannot read this index');" : ""}
+${scenario === "staged-existing-deletion" ? "require('node:child_process').execFileSync('git', ['add', '-u', '--', 'partial.txt']);" : ""}
+${scenario === "worker-deletion" ? "fs.unlinkSync('partial.txt');" : ""}
 ${scenario === "invalid-filename" ? "fs.writeFileSync(Buffer.from([0xff]), 'worker edit');" : ""}
 ${scenario === "byte-limit" ? "fs.closeSync(fs.openSync('large.txt', 'w')); fs.truncateSync('large.txt', 65 * 1024 * 1024);" : ""}
 `,
@@ -379,16 +384,22 @@ ${scenario === "byte-limit" ? "fs.closeSync(fs.openSync('large.txt', 'w')); fs.t
         "worker\n",
       );
       assert.equal(readFileSync(existing, "utf8"), "previous work\n");
-      assert.equal(
-        readFileSync(partial, "utf8"),
-        edited
-          ? "worker edit\n"
-          : scenario === "revealed-edit"
-            ? "previous hidden work\n"
-            : scenario === "line-endings"
-              ? "original bytes\r\n"
-              : "original bytes\n",
-      );
+      if (
+        scenario === "staged-existing-deletion" ||
+        scenario === "worker-deletion"
+      )
+        assert.throws(() => readFileSync(partial), { code: "ENOENT" });
+      else
+        assert.equal(
+          readFileSync(partial, "utf8"),
+          edited
+            ? "worker edit\n"
+            : scenario === "revealed-edit"
+              ? "previous hidden work\n"
+              : scenario === "line-endings"
+                ? "original bytes\r\n"
+                : "original bytes\n",
+        );
       assert.match(result.content[0].text, /^failed: No finish result\./);
       assert.match(
         result.content[0].text,
