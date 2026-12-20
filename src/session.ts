@@ -369,10 +369,18 @@ export async function run(
     if (interactive) {
       const { human } = await judge({ summary: interactive.summary });
       if (human) return blocked(`Ask the user: ${interactive.summary}`);
+      // Leave the submitted report distinct from the owner's constraints. In
+      // particular, an open question in the agreement is not a claim of consent.
+      const handoff = brief.agreement
+        ? `Agreement limits (including unresolved choices; not approval or evidence of work):\n${brief.agreement.limits}\n\nCompletion report:\n${interactive.summary}`
+        : interactive.summary;
       const issue =
-        (await failure(role.post, inspect)) ??
-        (await verify(interactive.summary));
-      if (!issue) return { status: "done", summary: "Verified" };
+        (await failure(role.post, inspect)) ?? (await verify(handoff));
+      if (!issue)
+        return {
+          status: "done",
+          summary: brief.agreement ? handoff : "Verified",
+        };
       return typeof issue === "string"
         ? { status: "failed", summary: `Re-evaluate and retry: ${issue}` }
         : issue;

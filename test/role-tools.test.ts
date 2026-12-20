@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -9,8 +9,9 @@ import type {
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
 import { register } from "../index.ts";
+import { run } from "../src/session.ts";
 
-function fixture(t: import("node:test").TestContext) {
+function fixture(t: import("node:test").TestContext, execute?: typeof run) {
   const cwd = mkdtempSync(join(tmpdir(), "role-tools-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   execFileSync("git", ["init", "-q", cwd]);
@@ -25,6 +26,7 @@ function fixture(t: import("node:test").TestContext) {
     cwd,
     model,
     isIdle: () => true,
+    isProjectTrusted: () => true,
     modelRegistry: { getAvailable: () => [model] },
     ui: { setStatus() {}, notify() {} },
   } as unknown as ExtensionCommandContext;
@@ -36,7 +38,10 @@ function fixture(t: import("node:test").TestContext) {
     signal: undefined,
     update: undefined,
     context: typeof ctx,
-  ) => Promise<{ details: { status: string } }>;
+  ) => Promise<{
+    content: { text: string }[];
+    details: { status: string; summary: string };
+  }>;
   const handlers = new Map<string, Handler>();
   const briefs: unknown[] = [];
   const events = new Map<string, (event: unknown) => unknown>();
@@ -59,10 +64,11 @@ function fixture(t: import("node:test").TestContext) {
       },
     } as unknown as ExtensionAPI,
     cwd,
-    async (_ctx, _settings, _role, _verifier, brief) => {
-      briefs.push(brief);
-      return { status: "done", summary: "fixture" };
-    },
+    execute ??
+      (async (_ctx, _settings, _role, _verifier, brief) => {
+        briefs.push(brief);
+        return { status: "done", summary: "fixture" };
+      }),
   );
   return {
     ctx,
@@ -116,6 +122,181 @@ test("interactive handoffs require the agreement, not bare assent or the worker 
     assert.deepEqual((brief as { agreement: unknown }).agreement, agreement);
     assert.doesNotMatch(JSON.stringify(brief), /Private aside|all checks pass/);
   }
+});
+
+const ownerQuestion = "Should disputed invoices have their own preview?";
+
+function completionFixture(
+  t: import("node:test").TestContext,
+  passChecks = true,
+) {
+  const reviewed: { summary: string; evidence: string[]; diff: string }[] = [];
+  const f = fixture(
+    t,
+    (
+      ctx,
+      settings,
+      role,
+      verifier,
+      brief,
+      signal,
+      interactive,
+      _spawn,
+      measure,
+    ) =>
+      run(
+        ctx,
+        settings,
+        role,
+        verifier,
+        brief,
+        signal,
+        interactive,
+        async ({ prompt }) => {
+          const facts = JSON.parse(
+            prompt.slice(prompt.lastIndexOf("\n") + 1),
+          ) as (typeof reviewed)[number];
+          reviewed.push(facts);
+          let objection = "";
+          if (
+            facts.diff.includes("+export const preview = true") ||
+            facts.summary.includes("I decided to enable the preview.")
+          )
+            objection = "Preview was enabled without owner approval";
+          else if (!facts.summary.includes(ownerQuestion))
+            objection = "The handoff omits the owner question";
+          return {
+            status: "done",
+            summary: objection
+              ? `1 FAIL billing.js:2 ${objection}\n2 PASS billing.js:1 Approved policy`
+              : "1 PASS billing.js:1 Handoff complete\n2 PASS billing.js:1 Approved policy",
+            cost: 0.01,
+            tokens: 100,
+          };
+        },
+        measure,
+      ),
+  );
+  const cwd = f.ctx.cwd;
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd },
+    );
+  mkdirSync(join(cwd, ".pi"));
+  writeFileSync(
+    join(cwd, ".pi", "peanut.json"),
+    JSON.stringify({
+      checks: {
+        test: passChecks ? "node --test billing.test.mjs" : "false",
+        static: "node --check billing.js",
+      },
+    }),
+  );
+  const billing = (predicate: string, preview = false) =>
+    `const eligible = (invoice) => ${predicate};\nexport const exportRows = (rows) => rows.filter(eligible);\nexport const dashboardTotal = (rows) => exportRows(rows).reduce((total, invoice) => total + invoice.amount, 0);\n${preview ? "export const preview = true;\n" : ""}`;
+  writeFileSync(join(cwd, "billing.js"), billing("true"));
+  git("add", ".");
+  git("commit", "-qm", "Initial fixture");
+  const settle = async (preview = false) => {
+    await f.role.handler("project-manager", f.ctx);
+    writeFileSync(
+      join(cwd, "billing.js"),
+      billing("!invoice.disputed", preview),
+    );
+    writeFileSync(
+      join(cwd, "billing.test.mjs"),
+      `import assert from 'node:assert/strict';\nimport { exportRows, dashboardTotal } from './billing.js';\nconst settled = { disputed: false, amount: 10 };\nconst rows = [settled, { disputed: true, amount: 20 }];\nassert.deepEqual(exportRows(rows), [settled]);\nassert.equal(dashboardTotal(rows), 10);\n`,
+    );
+    git("add", "billing.js", "billing.test.mjs");
+    git("commit", "-qm", "Exclude disputed invoices");
+  };
+  return { ...f, settle, reviewed };
+}
+
+const completion = {
+  purpose: "Keep the billing export and dashboard consistent",
+  decision:
+    "Exclude disputed invoices from both outputs and ask the owner about a separate preview",
+  limits: `Do not implement the preview. ${ownerQuestion}`,
+  summary:
+    "Excluded disputed invoices from both outputs; tests and syntax passed.",
+};
+
+test("conclude verifies and returns the owner question from the agreement in one attempt", async (t) => {
+  const f = completionFixture(t);
+  await f.settle();
+  const result = await f.call("conclude", completion);
+  assert.equal(result.details.status, "done", result.details.summary);
+  assert.equal(f.reviewed.length, 1);
+  assert.equal(f.reviewed[0].summary, result.details.summary);
+  assert.ok(result.content.some(({ text }) => text.includes(ownerQuestion)));
+  assert.ok(
+    f.reviewed[0].evidence.some((e) =>
+      e.startsWith('{"run":"test","expect":"pass"} pass'),
+    ),
+  );
+  assert.ok(
+    f.reviewed[0].evidence.some((e) =>
+      e.startsWith('{"run":"static","expect":"pass"} pass'),
+    ),
+  );
+  assert.ok(
+    f.reviewed[0].evidence.some((e) => e.startsWith('{"git":"commit"} pass')),
+  );
+});
+
+test("conclude returns the complete verified handoff even with long agreement limits", async (t) => {
+  const f = completionFixture(t);
+  await f.settle();
+  const result = await f.call("conclude", {
+    ...completion,
+    limits: `${"Details. ".repeat(500)}${completion.limits}`,
+  });
+  assert.equal(result.details.status, "done", result.details.summary);
+  assert.equal(result.content[0].text, `done: ${f.reviewed[0].summary}`);
+});
+
+test("conclude does not treat missing decisions or unauthorized work as verified", async (t) => {
+  for (const variant of ["missing", "change", "claim"] as const) {
+    const f = completionFixture(t);
+    await f.settle(variant === "change");
+    const result = await f.call("conclude", {
+      ...completion,
+      ...(variant === "missing"
+        ? { limits: "Do not implement the preview." }
+        : {}),
+      ...(variant === "claim"
+        ? { summary: `${completion.summary} I decided to enable the preview.` }
+        : {}),
+    });
+    assert.equal(result.details.status, "failed");
+    assert.match(
+      result.details.summary,
+      variant === "missing"
+        ? /omits the owner question/
+        : /without owner approval/,
+    );
+    assert.equal(f.reviewed.length, 1);
+  }
+});
+
+test("conclude still stops on failed required checks before verification", async (t) => {
+  const f = completionFixture(t, false);
+  await f.settle();
+  const result = await f.call("conclude", completion);
+  assert.equal(result.details.status, "failed");
+  assert.match(result.details.summary, /test suite passes/i);
+  assert.equal(f.reviewed.length, 0);
 });
 
 test("interactive roles preserve live session tools without activating excluded tools", async (t) => {

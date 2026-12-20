@@ -129,12 +129,16 @@ function settings(ctx: ExtensionContext, agentDir: string) {
   };
 }
 export type Settings = ReturnType<typeof settings>;
-function response(result: Outcome) {
+function response(result: Outcome, completeHandoff = false) {
+  const summary =
+    completeHandoff && result.status === "done"
+      ? result.summary
+      : result.summary.slice(0, 4000);
   return {
     content: [
       {
         type: "text" as const,
-        text: `${result.status}: ${result.summary.slice(0, 4000)}`,
+        text: `${result.status}: ${summary}`,
       },
     ],
     details: result,
@@ -488,6 +492,7 @@ export function register(
             record,
           );
         }),
+        true,
       );
     },
   });
