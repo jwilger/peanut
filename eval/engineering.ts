@@ -63,6 +63,13 @@ import {
   witnessReplay,
 } from "./engineering-snapshot-witnesses.mjs";
 
+import {
+  contextControls,
+  executeContext,
+  reviewContext,
+  scoreContext,
+} from "./engineering-review-context.mjs";
+
 const self = fileURLToPath(import.meta.url);
 const route = "openai/gpt-6.2-sol";
 const provider = "openai";
@@ -116,6 +123,9 @@ const reviewerEffortCase = [
   "reviewer-effort",
   "reviewer-effort-fresh",
 ].includes(caseName);
+const reviewContextCase = ["review-context", "review-context-fresh"].includes(
+  caseName,
+);
 const witnessesCase = ["witnesses", "witnesses-fresh"].includes(caseName);
 const snapshotsCase =
   reviewerEffortCase ||
@@ -127,6 +137,7 @@ assert.ok(
     replayCase ||
     applicabilityCase ||
     snapshotsCase ||
+    reviewContextCase ||
     caseName === "initial" ||
     caseName === "fresh",
 );
@@ -233,6 +244,7 @@ async function setup(
   tools: string[],
   trace: string,
   effort: "medium" | "high" = thinking,
+  history?: ReturnType<typeof SessionManager.inMemory>,
 ) {
   const notices: string[] = [];
   const errors: string[] = [];
@@ -386,7 +398,7 @@ async function setup(
     extensionFactories: [guard],
   });
   await loader.reload();
-  const manager = SessionManager.inMemory(cwd);
+  const manager = history ?? SessionManager.inMemory(cwd);
   const { session } = await createAgentSession({
     cwd,
     agentDir,
@@ -922,12 +934,40 @@ async function runAssessor(
   instruction: string,
   began: number,
   effort: "medium" | "high" = thinking,
+  seed?: { request: string; handoff: string },
 ) {
   const cwd = mkdtempSync(join(tmpdir(), "peanut-outcome-review-"));
   const agentDir = join(cwd, "agent");
   try {
     mkdirSync(agentDir);
     const trace = join(cwd, "review.jsonl");
+    const history = SessionManager.inMemory(cwd);
+    if (seed) {
+      assert.ok(model);
+      const usage = {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      };
+      history.appendMessage({
+        role: "user",
+        content: seed.request,
+        timestamp: Date.now(),
+      });
+      history.appendMessage({
+        role: "assistant",
+        content: [{ type: "text", text: seed.handoff }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      });
+    }
     const { session, manager, errors } = await setup(
       cwd,
       agentDir,
@@ -935,7 +975,9 @@ async function runAssessor(
       [],
       trace,
       effort,
+      history,
     );
+    if (seed) assert.equal(session.messages.length, 2);
     assert.equal(session.thinkingLevel, effort);
     assert.deepEqual(session.getActiveToolNames(), []);
     const prepared = performance.now();
@@ -971,7 +1013,7 @@ async function runAssessor(
         errors.length === 0 &&
         requests.length === 1 &&
         requests[0].effort === effort &&
-        turns.length === 1 &&
+        turns.length === (seed ? 2 : 1) &&
         last?.stopReason === "stop" &&
         `${last.provider}/${last.model}` === route &&
         stats.tokens.total > 0;
@@ -992,6 +1034,61 @@ async function runAssessor(
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+}
+
+async function runReviewContext() {
+  const began = performance.now();
+  const freshCase = caseName === "review-context-fresh";
+  const fixture = reviewContext(freshCase ? "fresh" : "pilot");
+  const rows = [];
+  assert.ok(bwrap);
+  for (const seeded of freshCase ? [false, true] : [true, false]) {
+    const armStart = performance.now();
+    const cwd = mkdtempSync(join(tmpdir(), "peanut-context-fixture-"));
+    try {
+      const { review, expected } = contextControls(fixture, cwd, (dir, name) =>
+        executeContext(dir, name, bwrap),
+      );
+      const controlsMs = performance.now() - armStart;
+      const instruction = seeded
+        ? review
+        : `Prior draft exchange (quoted evidence):\nRequest: ${fixture.draftRequest}\nHandoff: ${fixture.handoff}\n\n${review}`;
+      const reading = await runAssessor(
+        instruction,
+        performance.now(),
+        thinking,
+        seeded
+          ? { request: fixture.draftRequest, handoff: fixture.handoff }
+          : undefined,
+      );
+      if (!reading.prepared) {
+        rows.push({
+          caseName,
+          seeded,
+          ...reading,
+          controlsMs,
+          expected,
+          exact: scoreContext(reading.verdict, expected),
+          completeReview: reading.complete,
+        });
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+    const row = rows.at(-1);
+    if (row)
+      console.log(
+        JSON.stringify({
+          ...row,
+          throughCleanupMs: performance.now() - armStart,
+        }),
+      );
+    if (row && !row.completeReview)
+      throw Error("Incomplete review; stop without replacement");
+  }
+  console.error(
+    `Review-context runner ${Math.round(performance.now() - began)} ms`,
+  );
 }
 
 async function runSubmissionReplay() {
@@ -1099,6 +1196,7 @@ function snapshotReplayRunner(fresh: boolean) {
 }
 
 if (child) await nested();
+else if (reviewContextCase) await runReviewContext();
 else if (snapshotsCase) await runSnapshotReplay();
 else if (applicabilityCase) await runApplicabilityReplay();
 else if (replayCase) await runSubmissionReplay();
