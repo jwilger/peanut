@@ -93,17 +93,23 @@ export async function worktreeFiles(cwd: string) {
   if (process.platform !== "linux")
     throw new Error("Cannot verify open worktree paths on this platform");
   const root = await realpath(cwd);
-  const { stdout } = await execute(
-    "git",
-    ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-    { cwd: root, encoding: "buffer", maxBuffer: 1024 * 1024 },
-  );
-  const names = new Set(
-    new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
-      .decode(stdout)
-      .split("\0")
-      .filter(Boolean),
-  );
+  async function list(...selection: string[]) {
+    const { stdout } = await execute(
+      "git",
+      ["ls-files", ...selection, "--exclude-standard", "-z"],
+      { cwd: root, encoding: "buffer", maxBuffer: 1024 * 1024 },
+    );
+    return new Set(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+        .decode(stdout)
+        .split("\0")
+        .filter(Boolean),
+    );
+  }
+  const names = await list("--cached", "--others");
+  // Remember ignored names without reading their contents. Visibility can
+  // change through staging or ignore rules without any edit to the file.
+  const ignored = await list("--others", "--ignored").catch(() => undefined);
   if (names.size > 5000) throw new Error("Too many paths to compare");
   const files = new Map<string, string>();
   const parents = new Set<string>();
@@ -165,7 +171,7 @@ export async function worktreeFiles(cwd: string) {
       await file.close();
     }
   }
-  return files;
+  return { files, ignored };
 }
 
 function command(

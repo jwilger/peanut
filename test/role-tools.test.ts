@@ -311,11 +311,20 @@ test("dispatch reports whether work remains after a child exits without finish",
     ["line-endings", /Changes detected since dispatch; they are unverified/],
     ["unchanged", /No changes detected since dispatch/],
     ["staged-existing-deletion", /No changes detected since dispatch/],
+    ["force-staged-ignored", /Whether files changed since dispatch is unknown/],
+    [
+      "untracked-now-ignored",
+      /Whether files changed since dispatch is unknown/,
+    ],
     ["worker-deletion", /Changes detected since dispatch; they are unverified/],
     ["unknown", /Whether files changed since dispatch is unknown/],
     ["hidden-edit", /Changes detected since dispatch; they are unverified/],
     ["revealed-edit", /No changes detected since dispatch/],
     ["invalid-filename", /Whether files changed since dispatch is unknown/],
+    [
+      "invalid-ignored-filename",
+      /Changes detected since dispatch; they are unverified/,
+    ],
     ["byte-limit", /Whether files changed since dispatch is unknown/],
   ] as const) {
     await t.test(scenario, async (t) => {
@@ -338,6 +347,16 @@ test("dispatch reports whether work remains after a child exits without finish",
       const partial = join(ctx.cwd, "partial.txt");
       const existing = join(ctx.cwd, "already-dirty.txt");
       writeFileSync(existing, "previous work\n");
+      if (
+        scenario === "force-staged-ignored" ||
+        scenario === "untracked-now-ignored"
+      ) {
+        writeFileSync(join(ctx.cwd, "generated.txt"), "existing bytes\n");
+        writeFileSync(
+          join(ctx.cwd, ".gitignore"),
+          scenario === "force-staged-ignored" ? "generated.txt\n" : "",
+        );
+      }
       writeFileSync(partial, "original bytes\n");
       if (scenario === "line-endings")
         execFileSync("git", ["config", "core.autocrlf", "true"], {
@@ -353,7 +372,12 @@ test("dispatch reports whether work remains after a child exits without finish",
           ["update-index", "--assume-unchanged", "partial.txt"],
           { cwd: ctx.cwd },
         );
-      const edited = scenario === "edited" || scenario === "hidden-edit";
+      if (scenario === "invalid-ignored-filename")
+        writeFileSync(join(ctx.cwd, ".gitignore"), "hidden-*\n");
+      const edited =
+        scenario === "edited" ||
+        scenario === "hidden-edit" ||
+        scenario === "invalid-ignored-filename";
       writeFileSync(
         join(bin, "pi"),
         `#!${process.execPath}
@@ -367,7 +391,10 @@ ${scenario === "revealed-edit" ? "require('node:child_process').execFileSync('gi
 ${scenario === "unknown" ? "fs.writeFileSync('.git/index', 'cannot read this index');" : ""}
 ${scenario === "staged-existing-deletion" ? "require('node:child_process').execFileSync('git', ['add', '-u', '--', 'partial.txt']);" : ""}
 ${scenario === "worker-deletion" ? "fs.unlinkSync('partial.txt');" : ""}
+${scenario === "force-staged-ignored" ? "require('node:child_process').execFileSync('git', ['add', '-f', '--', 'generated.txt']);" : ""}
+${scenario === "untracked-now-ignored" ? "fs.writeFileSync('.git/info/exclude', 'generated.txt\\n');" : ""}
 ${scenario === "invalid-filename" ? "fs.writeFileSync(Buffer.from([0xff]), 'worker edit');" : ""}
+${scenario === "invalid-ignored-filename" ? "fs.writeFileSync(Buffer.concat([Buffer.from('hidden-'), Buffer.from([0xff])]), 'ignored');" : ""}
 ${scenario === "byte-limit" ? "fs.closeSync(fs.openSync('large.txt', 'w')); fs.truncateSync('large.txt', 65 * 1024 * 1024);" : ""}
 `,
         { mode: 0o700 },
@@ -384,6 +411,14 @@ ${scenario === "byte-limit" ? "fs.closeSync(fs.openSync('large.txt', 'w')); fs.t
         "worker\n",
       );
       assert.equal(readFileSync(existing, "utf8"), "previous work\n");
+      if (
+        scenario === "force-staged-ignored" ||
+        scenario === "untracked-now-ignored"
+      )
+        assert.equal(
+          readFileSync(join(ctx.cwd, "generated.txt"), "utf8"),
+          "existing bytes\n",
+        );
       if (
         scenario === "staged-existing-deletion" ||
         scenario === "worker-deletion"

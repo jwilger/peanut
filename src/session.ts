@@ -156,11 +156,21 @@ async function unfinishedChanges(cwd: string, base: WorktreeFiles | undefined) {
   if (!base) return unknown;
   const current = await worktreeFiles(cwd).catch(() => undefined);
   if (!current) return unknown;
-  const changed =
-    current.size !== base.size ||
-    [...current].some(([path, fingerprint]) => base.get(path) !== fingerprint);
-  if (changed)
+  let uncertain = false;
+  for (const path of new Set([...base.files.keys(), ...current.files.keys()])) {
+    const before = base.files.get(path);
+    const after = current.files.get(path);
+    if (before === after) continue;
+    if (
+      (before === undefined && (!base.ignored || base.ignored.has(path))) ||
+      (after === undefined && (!current.ignored || current.ignored.has(path)))
+    ) {
+      uncertain = true;
+      continue;
+    }
     return "Changes detected since dispatch; they are unverified. Inspect the worktree before continuing.";
+  }
+  if (uncertain) return unknown;
   return "No changes detected since dispatch in tracked or non-ignored files.";
 }
 
