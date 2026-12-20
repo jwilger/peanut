@@ -1,3 +1,10 @@
+import { styleText, type TextAttributes } from "@earendil-works/pi-tui";
+
+export const reviewTheme = {
+  style: (text: string, attributes: TextAttributes) =>
+    styleText(text, attributes, "truecolor"),
+};
+
 // Drive the same review component as the terminal, not the write function.
 export function reviewUI(
   record: (title: string, text: string) => Promise<boolean>,
@@ -6,7 +13,7 @@ export function reviewUI(
     let outcome;
     const view = create(
       { terminal: { rows: 5000, columns: 500 }, requestRender() {} },
-      {},
+      reviewTheme,
       {},
       (value: unknown) => {
         outcome = value;

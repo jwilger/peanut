@@ -56,7 +56,7 @@ export async function review(
     ...lines(change.json),
   ];
   return ctx.ui.custom<boolean>(
-    (tui, _theme, _keys, done) => {
+    (tui, theme, _keys, done) => {
       let diff = false,
         confirm = false,
         position = 0,
@@ -67,27 +67,45 @@ export async function review(
         canWrite = false;
       let delta: string[] | undefined;
       let cache: { width: number; diff: boolean; body: string[] } | undefined;
+      function bar(text: string) {
+        return theme.style(truncateToWidth(` ${text}`, columns, "…", true), {
+          bold: true,
+          inverse: true,
+        });
+      }
+      // Pi composites only the rows we return. Cover the editor even when
+      // the draft is short, and keep actions where the prompt used to be.
+      function screen(title: string, body: string[], hints: string[] = []) {
+        return [
+          bar(title),
+          ...body,
+          ...Array<string>(rows - 1 - body.length - hints.length).fill(""),
+          ...hints,
+        ];
+      }
       function render(width: number) {
         columns = width;
         rows = tui.terminal.rows;
         canWrite = false;
         if (width < 40 || rows < 8) {
           confirm = false;
-          return [truncateToWidth("Resize to 40x8 · Esc exits", width)];
+          return rows > 0 ? screen("Resize to 40x8 · Esc exits", []) : [];
         }
         if (confirm) {
-          const prompt = [
-            `Write reviewed ${scope} settings?`,
-            ...wrap(path, width),
-            "",
-            "Enter / Esc: No, discuss",
-            "Y: Yes, write this exact file",
-          ];
+          const destination = wrap(path, width);
           canWrite =
-            prompt.length <= rows - 1 &&
-            prompt.every((line) => visibleWidth(line) <= width);
-          if (canWrite) return prompt;
-          return ["Resize to show destination", "Esc: return without writing"];
+            destination.length <= rows - 5 &&
+            destination.every((line) => visibleWidth(line) <= width);
+          if (!canWrite)
+            return screen(
+              "Resize to show destination",
+              [],
+              [bar("Esc: return without writing")],
+            );
+          return screen(`Write reviewed ${scope} settings?`, destination, [
+            bar("Enter / Esc: No, discuss"),
+            bar("Y: Yes, write this exact file"),
+          ]);
         }
         if (!cache || cache.width !== width || cache.diff !== diff) {
           const source = diff ? [path, ...(delta ??= changes(change))] : file;
@@ -102,15 +120,14 @@ export async function review(
         last = Math.max(0, body.length - height);
         position = Math.max(0, Math.min(position, last));
         const end = Math.min(body.length, position + height);
-        return [
-          truncateToWidth(
-            `${scope} ${diff ? "diff" : "file"}  ${position + 1}-${end}/${body.length}`,
-            width,
-          ),
-          ...body.slice(position, end),
-          "↑↓ PgUp/PgDn Home/End  D: file/diff",
-          "R: review write  Esc: discuss",
-        ];
+        return screen(
+          `Review · ${scope} ${diff ? "diff" : "file"}  ${position + 1}-${end}/${body.length}`,
+          body.slice(position, end),
+          [
+            theme.style(" ↑↓ PgUp/PgDn Home/End  D: file/diff", { bold: true }),
+            bar("R: review write  Esc: discuss"),
+          ],
+        );
       }
       return {
         render,

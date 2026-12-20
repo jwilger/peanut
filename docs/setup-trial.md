@@ -39,6 +39,10 @@ On `a31eba3`, omission preserved the pending static check but the user could not
 
 On `443bd53`, coverage-only drafts required unrelated local, provider and priority choices. Three failing draft tests demonstrated the coupling and inability to restore coverage independently. The tests now compare complete approved files after setting or clearing coverage without a `setup` section, restoring either group while keeping the other, and revising just one existing preference. The terminal fixture also changes only coverage after the two independent saves and checks the full personal JSON and unchanged project bytes. This is scripted evidence, not a new recommendation trial.
 
+## Short drafts in tall terminals
+
+On `739c9b3`, the 150×72 fullscreen trial showed the short project draft over the top of the chat, leaving the transcript, editor and footer visible while review owned the keyboard. The command regression rendered only 17 of 72 rows. With the fix, `eval/setup-terminal.py` checks the file, diff and confirmation in both pi modes: title at the top, blank space below the short content and controls at the bottom. Escape returns to chat without saving. `test/drafts.test.ts` checks the title width and styling, key hints and resize refusal.
+
 ## Development and review
 
 Peanut's test writer observed zero session turns for both targeted commands before implementation. Other red checks covered missing draft tools, manual entry and the old approval path. The parent implemented the change. Independent Peanut review found two regressions: revisions lost pending coverage changes and inspection ignored project context size. Reproduced both at the command/tool boundary, then retained pending choices against the original baseline and reused runtime model resolution. The historical widget-specific tests were replaced with conversation, proposal, manual and terminal checks. The parent used the checkout, not an installed candidate. No actual provider settings were changed. Terminal coverage is Linux/tmux, not all terminals, fonts or pi versions.

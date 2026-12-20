@@ -15,7 +15,10 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
+import { stripVTControlCharacters } from "node:util";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { register } from "../index.ts";
+import { reviewTheme } from "./review-ui.ts";
 
 const a = "demo/a",
   b = "demo/b";
@@ -34,7 +37,10 @@ const project = {
   static: "cargo check",
   tests: ["tests/**", "src/**"],
 };
-function fixture(t: import("node:test").TestContext) {
+function fixture(
+  t: import("node:test").TestContext,
+  size = { rows: 12, columns: 52 },
+) {
   const root = mkdtempSync(join(tmpdir(), "drafts-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, "agent");
@@ -79,11 +85,11 @@ function fixture(t: import("node:test").TestContext) {
       setStatus() {},
       notify: (x: string) => notices.push(x),
       custom: async (make: Function) => {
-        let result;
-        const terminal = { rows: 12, columns: 52 };
+        let result: unknown;
+        const terminal = { ...size };
         const ui = make(
           { terminal, requestRender() {} },
-          {},
+          reviewTheme,
           {},
           (r: unknown) => {
             result = r;
@@ -135,7 +141,7 @@ function fixture(t: import("node:test").TestContext) {
     review: (scope: string, seq: string[], hook = () => {}) => {
       keys = seq;
       during = hook;
-      return handler("review " + scope, ctx);
+      return handler(`review ${scope}`, ctx);
     },
     call: async (name: string, args: unknown) => {
       assert.ok(
@@ -267,6 +273,37 @@ test("discover effective roles and repository evidence without provider secrets,
     /Cargo.toml/,
   );
   assert.match(await f.call("setup_project", project), /trust/i);
+});
+test("short reviews cover the chat with a highlighted title and bottom controls", async (t) => {
+  const size = { rows: 72, columns: 150 };
+  const f = fixture(t, size);
+  await f.command("init");
+  await f.call("setup_project", project);
+  await f.review("project", ["d", "r", "shrink", "y"]);
+  for (const [i, label] of [
+    "project file",
+    "project diff",
+    "Write reviewed project settings?",
+  ].entries()) {
+    const lines = f.frames[i].split("\n");
+    assert.equal(lines.length, size.rows, label);
+    const title = lines[0];
+    assert.ok(title.includes(label), title);
+    assert.equal(visibleWidth(title), size.columns);
+    assert.notEqual(title, stripVTControlCharacters(title));
+    assert.ok(
+      lines.slice(size.rows / 2, -2).every((line) => !line.trim()),
+      label,
+    );
+    const controls = lines.slice(-2).join("\n");
+    assert.match(controls, i === 2 ? /Y: Yes/ : /R: review write/);
+    assert.match(controls, /Esc/);
+    assert.notEqual(controls, stripVTControlCharacters(controls));
+  }
+  const small = f.frames[3].split("\n");
+  assert.equal(small.length, 4);
+  assert.match(small[0], /Resize/);
+  assert.equal(existsSync(f.repo), false);
 });
 test("independent chat drafts, unlimited revisions, scroll and diff, default no and return to discussion", async (t) => {
   const f = fixture(t);
@@ -452,7 +489,7 @@ for (const when of ["before", "during"])
     const f = fixture(t);
     const before = readFileSync(f.personal, "utf8");
     await f.command("setup");
-    await f.command("allow " + a);
+    await f.command(`allow ${a}`);
     assert.match(
       await f.call("setup_personal", {
         message: "Adjust effort",
@@ -474,7 +511,7 @@ test("browse trusted nested paths and later pages but not external links or untr
   mkdirSync(sibling);
   writeFileSync(join(sibling, "outside-sentinel"), "");
   symlinkSync(sibling, join(f.cwd, "outside"));
-  for (let i = 0; i < 160; i++) writeFileSync(join(f.cwd, "pkg" + i), "");
+  for (let i = 0; i < 160; i++) writeFileSync(join(f.cwd, `pkg${i}`), "");
   await f.command("init");
   const browse = (directory: string, offset = 0) =>
     f.call("setup_inspect", { scope: "project", directory, offset });
@@ -569,7 +606,7 @@ test("a rejected restore cannot be approved but a corrected revision keeps the l
   const f = fixture(t);
   const before = readFileSync(f.personal, "utf8");
   await f.command("setup");
-  await f.command("allow " + b);
+  await f.command(`allow ${b}`);
   assert.match(
     await f.call("setup_personal", {
       ...policy,
@@ -673,7 +710,7 @@ test("only a user command releases aggregate measurements or narrows permitted r
   await f.command("evidence");
   assert.match(f.sent.at(-1)!, /1\/1 verified/);
   assert.doesNotMatch(f.sent.at(-1)!, /PRIVATE/);
-  await f.command("allow " + a);
+  await f.command(`allow ${a}`);
   assert.match(
     await f.call("setup_personal", {
       ...policy,
@@ -686,7 +723,7 @@ test("only a user command releases aggregate measurements or narrows permitted r
 test("wrapped commands preserve meaningful spaces and wide characters", async (t) => {
   const f = fixture(t);
   await f.command("init");
-  const command = "printf " + "x".repeat(31) + "    wide 界界  tail";
+  const command = `printf ${"x".repeat(31)}    wide 界界  tail`;
   await f.call("setup_project", { ...project, test: command });
   await f.review("project", [page, "\x1b"]);
   assert.ok(

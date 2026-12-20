@@ -61,8 +61,9 @@ sandbox. Peanut does not run discovered commands during setup.
   expressed in chat aren't enforceable budgets. Confirm exact subscription
   coverage; a provider preference or running pi locally doesn't establish it.
 - `/peanut review personal` or `/peanut review project` opens one pending draft
-  in the pi terminal. Check the destination and complete JSON, especially commands
-  that workers will run as you. Use arrows, PgUp/PgDn, Home/End and **D** for diff.
+  in a full-screen review with controls at the bottom. Check the destination and
+  complete JSON, especially commands that workers will run as you. Use arrows,
+  PgUp/PgDn, Home/End and **D** for diff.
   **Esc** returns to discussion without losing the draft. **R** opens a separate
   confirmation; **Y** writes that file only. Enter or Escape declines. Resize if
   prompted. A changed baseline requires a new draft. Chat assent cannot save.

@@ -268,9 +268,23 @@ export default function(pi) {{
         saved = personal.read_bytes()
         send("Revise test to cargo test --lib", "Enter")
         screen("Project draft revised.")
+        resize(150, 72)
         send("/peanut review project", "Enter")
-        screen("cargo test --lib", "cargo check", "Esc: discuss")
+        for key, title, action in [
+            (None, "project file", "Esc: discuss"),
+            ("d", "project diff", "Esc: discuss"),
+            ("r", "Write reviewed project settings?", "Y: Yes"),
+        ]:
+            if key:
+                send(key)
+            required = () if key == "r" else ("cargo test --lib", "cargo check")
+            frame = screen(title, action, *required).splitlines()
+            assert title in frame[0] and action in frame[-1], frame
+            assert not any(line.strip() for line in frame[len(frame) // 2 : -2]), frame
         send("Escape")
+        screen("Nothing written.")
+        assert not project.exists()
+        resize(64, 16)
         send("Keep tests and paths, leave static unconfigured", "Enter")
         screen("Static check withdrawn.")
         send("/peanut review project", "Enter")
