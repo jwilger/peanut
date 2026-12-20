@@ -65,6 +65,7 @@ import {
 
 import {
   contextControls,
+  contractEvidence,
   executeContext,
   reviewContext,
   scoreContext,
@@ -126,6 +127,10 @@ const reviewerEffortCase = [
 const reviewContextCase = ["review-context", "review-context-fresh"].includes(
   caseName,
 );
+const contractEvidenceCase = [
+  "contract-evidence",
+  "contract-evidence-fresh",
+].includes(caseName);
 const witnessesCase = ["witnesses", "witnesses-fresh"].includes(caseName);
 const snapshotsCase =
   reviewerEffortCase ||
@@ -138,6 +143,7 @@ assert.ok(
     applicabilityCase ||
     snapshotsCase ||
     reviewContextCase ||
+    contractEvidenceCase ||
     caseName === "initial" ||
     caseName === "fresh",
 );
@@ -1091,6 +1097,58 @@ async function runReviewContext() {
   );
 }
 
+async function runContractEvidence() {
+  const began = performance.now();
+  const freshCase = caseName === "contract-evidence-fresh";
+  const fixture = reviewContext(freshCase ? "fresh" : "pilot");
+  assert.ok(bwrap);
+  for (const receipt of freshCase ? [true, false] : [false, true]) {
+    const armStart = performance.now();
+    const cwd = mkdtempSync(join(tmpdir(), "peanut-contract-evidence-"));
+    const trial = await (async () => {
+      try {
+        const control = contextControls(fixture, cwd, (dir, name) =>
+          executeContext(dir, name, bwrap),
+        );
+        const { instruction, expected, falseGreen } = contractEvidence(
+          fixture,
+          control,
+          receipt,
+        );
+        const controlsMs = performance.now() - armStart;
+        const reading = await runAssessor(instruction, performance.now());
+        return {
+          ...reading,
+          instruction,
+          expected,
+          controlsMs,
+          oracleMs: control.oracleMs,
+          exact: !reading.prepared && scoreContext(reading.verdict, expected),
+          falseAccept:
+            !reading.prepared && scoreContext(reading.verdict, falseGreen),
+        };
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    })();
+    if (!trial.prepared) {
+      console.log(
+        JSON.stringify({
+          caseName,
+          receipt,
+          ...trial,
+          throughCleanupMs: performance.now() - armStart,
+        }),
+      );
+      if (!trial.complete)
+        throw Error("Incomplete review; stop without replacement");
+    }
+  }
+  console.error(
+    `Contract-evidence runner ${Math.round(performance.now() - began)} ms`,
+  );
+}
+
 async function runSubmissionReplay() {
   const fresh = caseName === "submission-fresh";
   const replay = submissionReplay(fresh);
@@ -1197,6 +1255,7 @@ function snapshotReplayRunner(fresh: boolean) {
 
 if (child) await nested();
 else if (reviewContextCase) await runReviewContext();
+else if (contractEvidenceCase) await runContractEvidence();
 else if (snapshotsCase) await runSnapshotReplay();
 else if (applicabilityCase) await runApplicabilityReplay();
 else if (replayCase) await runSubmissionReplay();
