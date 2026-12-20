@@ -308,10 +308,13 @@ test("conclude still stops on failed required checks before verification", async
 test("dispatch reports whether work remains after a child exits without finish", async (t) => {
   for (const [scenario, message] of [
     ["edited", /Changes detected since dispatch; they are unverified/],
+    ["line-endings", /Changes detected since dispatch; they are unverified/],
     ["unchanged", /No changes detected since dispatch/],
     ["unknown", /Whether files changed since dispatch is unknown/],
-    ["hidden-edit", /Whether files changed since dispatch is unknown/],
-    ["revealed-edit", /Whether files changed since dispatch is unknown/],
+    ["hidden-edit", /Changes detected since dispatch; they are unverified/],
+    ["revealed-edit", /No changes detected since dispatch/],
+    ["invalid-filename", /Whether files changed since dispatch is unknown/],
+    ["byte-limit", /Whether files changed since dispatch is unknown/],
   ] as const) {
     await t.test(scenario, async (t) => {
       const { ctx, call } = fixture(t, run);
@@ -334,6 +337,10 @@ test("dispatch reports whether work remains after a child exits without finish",
       const existing = join(ctx.cwd, "already-dirty.txt");
       writeFileSync(existing, "previous work\n");
       writeFileSync(partial, "original bytes\n");
+      if (scenario === "line-endings")
+        execFileSync("git", ["config", "core.autocrlf", "true"], {
+          cwd: ctx.cwd,
+        });
       execFileSync("git", ["add", "partial.txt"], { cwd: ctx.cwd });
       if (scenario === "revealed-edit")
         writeFileSync(partial, "previous hidden work\n");
@@ -352,8 +359,11 @@ const assert = require('node:assert/strict');
 fs.appendFileSync('.git/worker-calls', 'worker\\n');
 assert.match(fs.readFileSync(0, 'utf8'), /name: implementer/);
 ${edited ? "fs.writeFileSync('partial.txt', 'worker edit\\n');" : ""}
+${scenario === "line-endings" ? "fs.writeFileSync('partial.txt', 'original bytes\\r\\n');" : ""}
 ${scenario === "revealed-edit" ? "require('node:child_process').execFileSync('git', ['update-index', '--no-assume-unchanged', 'partial.txt']);" : ""}
 ${scenario === "unknown" ? "fs.writeFileSync('.git/index', 'cannot read this index');" : ""}
+${scenario === "invalid-filename" ? "fs.writeFileSync(Buffer.from([0xff]), 'worker edit');" : ""}
+${scenario === "byte-limit" ? "fs.closeSync(fs.openSync('large.txt', 'w')); fs.truncateSync('large.txt', 65 * 1024 * 1024);" : ""}
 `,
         { mode: 0o700 },
       );
@@ -375,10 +385,17 @@ ${scenario === "unknown" ? "fs.writeFileSync('.git/index', 'cannot read this ind
           ? "worker edit\n"
           : scenario === "revealed-edit"
             ? "previous hidden work\n"
-            : "original bytes\n",
+            : scenario === "line-endings"
+              ? "original bytes\r\n"
+              : "original bytes\n",
       );
       assert.match(result.content[0].text, /^failed: No finish result\./);
-      assert.match(result.content[0].text, message);
+      assert.match(
+        result.content[0].text,
+        process.platform === "linux"
+          ? message
+          : /Whether files changed since dispatch is unknown/,
+      );
     });
   }
 });

@@ -3,7 +3,7 @@ import { appendFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Settings } from "../index.ts";
-import { check, snapshot, type Project } from "./checks.ts";
+import { check, snapshot, worktreeFiles, type Project } from "./checks.ts";
 import { child } from "./child.ts";
 import type { Measurement } from "./models.ts";
 import {
@@ -148,17 +148,17 @@ async function assess({
   return verdict(result.summary, conditions.length);
 }
 
-async function unfinishedChanges(cwd: string, base: Baseline) {
+type WorktreeFiles = Awaited<ReturnType<typeof worktreeFiles>>;
+
+async function unfinishedChanges(cwd: string, base: WorktreeFiles | undefined) {
   const unknown =
     "Whether files changed since dispatch is unknown; inspect the worktree before continuing.";
-  const current = await snapshot(cwd).catch(() => undefined);
-  // A visibility change can itself alter a fingerprint without a file edit.
-  if (!current || base.mayHideChanges || current.mayHideChanges) return unknown;
+  if (!base) return unknown;
+  const current = await worktreeFiles(cwd).catch(() => undefined);
+  if (!current) return unknown;
   const changed =
-    current.files.size !== base.files.size ||
-    [...current.files].some(
-      ([path, fingerprint]) => base.files.get(path) !== fingerprint,
-    );
+    current.size !== base.size ||
+    [...current].some(([path, fingerprint]) => base.get(path) !== fingerprint);
   if (changed)
     return "Changes detected since dispatch; they are unverified. Inspect the worktree before continuing.";
   return "No changes detected since dispatch in tracked or non-ignored files.";
@@ -166,7 +166,7 @@ async function unfinishedChanges(cwd: string, base: Baseline) {
 
 function worker(
   cwd: string,
-  base: Baseline,
+  base: WorktreeFiles | undefined,
   brief: Brief,
   role: Role,
   launch: Launch,
@@ -410,7 +410,8 @@ export async function run(
     }
     const capability =
       s.mapping.roles?.[role.name]?.capability ?? role.needs.capability;
-    const work = worker(cwd, base, brief, role, launch, judge, row);
+    const worktree = await worktreeFiles(cwd).catch(() => undefined);
+    const work = worker(cwd, worktree, brief, role, launch, judge, row);
     // Live preconditions already ran before the first paid judgment.
     return dispatch(
       { ...role, pre: [] },

@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, readFile, readlink } from "node:fs/promises";
-import { join, matchesGlob, resolve } from "node:path";
+import { constants } from "node:fs";
+import { lstat, open, readFile, readlink, realpath } from "node:fs/promises";
+import { dirname, join, matchesGlob, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parse } from "yaml";
@@ -57,8 +58,7 @@ export async function snapshot(cwd: string) {
   const files = new Map<string, string>();
   // Keep the index as well as the bytes: staging a change and restoring the
   // working copy must not hide it. NUL separators preserve unusual filenames.
-  const index = await git(cwd, "ls-files", "-v", "--stage", "-z");
-  let mayHideChanges = false;
+  const index = await git(cwd, "ls-files", "--stage", "-z");
   const modified = await git(
     cwd,
     "diff",
@@ -77,20 +77,100 @@ export async function snapshot(cwd: string) {
   for (const entry of index.split("\0").filter(Boolean)) {
     const tab = entry.indexOf("\t");
     const name = entry.slice(tab + 1);
-    // -v exposes skip-worktree (S) and assume-unchanged (lowercase).
-    // Git's diff need not report working-tree changes for those entries.
-    const tag = entry[0];
-    const stage = entry.slice(2, tab);
-    if (tag === "S" || /[a-z]/.test(tag) || stage.startsWith("160000 "))
-      mayHideChanges = true;
-    files.set(name, (files.get(name) ?? "") + stage);
+    files.set(name, (files.get(name) ?? "") + entry.slice(0, tab));
   }
   // Clean tracked files already have a content hash in the index.
   for (const name of (modified + others).split("\0").filter(Boolean)) {
     const staged = files.get(name) ?? "untracked";
     files.set(name, `${staged}:${await fingerprint(join(cwd, name))}`);
   }
-  return { head: await head(cwd), files, mayHideChanges };
+  return { head: await head(cwd), files };
+}
+
+// A Git-clean path can have different bytes (filters, EOL normalization or
+// index flags). This bounded observation is diagnostic only, not a check gate.
+export async function worktreeFiles(cwd: string) {
+  if (process.platform !== "linux")
+    throw new Error("Cannot verify open worktree paths on this platform");
+  const root = await realpath(cwd);
+  const { stdout } = await execute(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+    { cwd: root, encoding: "buffer", maxBuffer: 1024 * 1024 },
+  );
+  const names = new Set(
+    new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+      .decode(stdout)
+      .split("\0")
+      .filter(Boolean),
+  );
+  if (names.size > 5000) throw new Error("Too many paths to compare");
+  const files = new Map<string, string>();
+  const parents = new Set<string>();
+  let remaining = 64 * 1024 * 1024;
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  for (const name of names) {
+    const path = join(root, name);
+    const parent = dirname(path);
+    if (!parents.has(parent)) {
+      const actual = await realpath(parent).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT" || error.code === "ENOTDIR")
+            return undefined;
+          throw error;
+        },
+      );
+      if (actual === undefined) {
+        files.set(name, "deleted");
+        continue;
+      }
+      if (actual !== parent)
+        throw new Error("Cannot compare through a symlink");
+      parents.add(parent);
+    }
+    const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+      throw error;
+    });
+    if (!entry) {
+      files.set(name, "deleted");
+      continue;
+    }
+    if (!entry.isFile())
+      throw new Error("Cannot compare non-regular worktree path");
+    const file = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const opened = await file.stat({ bigint: true });
+      const location = `/proc/self/fd/${file.fd}`;
+      if (!opened.isFile() || (await readlink(location)) !== path)
+        throw new Error("Cannot confirm open worktree path");
+      if (opened.size > remaining) throw new Error("Too many bytes to compare");
+      const digest = createHash("sha256");
+      let read = 0;
+      while (read < Number(opened.size)) {
+        const length = Math.min(buffer.length, Number(opened.size) - read);
+        const { bytesRead } = await file.read(buffer, 0, length, read);
+        if (!bytesRead) throw new Error("Worktree file shrank while reading");
+        read += bytesRead;
+        remaining -= bytesRead;
+        digest.update(buffer.subarray(0, bytesRead));
+      }
+      const after = await file.stat({ bigint: true });
+      if (
+        after.ctimeNs !== opened.ctimeNs ||
+        after.size !== opened.size ||
+        (await readlink(location)) !== path
+      )
+        throw new Error("Worktree file changed while reading");
+      files.set(name, `${opened.mode}:${digest.digest("hex")}`);
+    } finally {
+      await file.close();
+    }
+  }
+  return files;
 }
 
 function command(
