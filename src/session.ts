@@ -171,7 +171,14 @@ async function unfinishedChanges(cwd: string, base: WorktreeFiles | undefined) {
     return "Changes detected since dispatch; they are unverified. Inspect the worktree before continuing.";
   }
   if (uncertain) return unknown;
-  return "No changes detected since dispatch in tracked or non-ignored files.";
+  const unchanged =
+    "No changes detected since dispatch in tracked or non-ignored files.";
+  return !base.ignored ||
+    !current.ignored ||
+    base.ignored.size ||
+    current.ignored.size
+    ? `${unchanged} Whether ignored files changed is unknown.`
+    : unchanged;
 }
 
 function worker(

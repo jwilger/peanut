@@ -90,7 +90,7 @@ export async function snapshot(cwd: string) {
 // A Git-clean path can have different bytes (filters, EOL normalization or
 // index flags). This bounded observation is diagnostic only, not a check gate.
 export async function worktreeFiles(cwd: string) {
-  if (process.platform !== "linux")
+  if (process.platform !== "linux" && process.platform !== "darwin")
     throw new Error("Cannot verify open worktree paths on this platform");
   const root = await realpath(cwd);
   async function list(...selection: string[]) {
@@ -131,10 +131,13 @@ export async function worktreeFiles(cwd: string) {
         throw new Error("Cannot compare through a symlink");
       parents.add(parent);
     }
-    const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
-      throw error;
-    });
+    const entry = await lstat(path, { bigint: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR")
+          return undefined;
+        throw error;
+      },
+    );
     // A missing path is absent regardless of whether its deletion is staged.
     if (!entry) continue;
     if (!entry.isFile())
@@ -145,8 +148,26 @@ export async function worktreeFiles(cwd: string) {
     );
     try {
       const opened = await file.stat({ bigint: true });
-      const location = `/proc/self/fd/${file.fd}`;
-      if (!opened.isFile() || (await readlink(location)) !== path)
+      const stillAtPath = async () => {
+        if (
+          process.platform === "linux" &&
+          (await readlink(`/proc/self/fd/${file.fd}`)) !== path
+        )
+          return false;
+        // Also match the open descriptor to the canonical worktree path.
+        // This is the identity check on macOS, which lacks procfs fd links.
+        if ((await realpath(path)) !== path) return false;
+        const named = await lstat(path, { bigint: true });
+        return (
+          named.isFile() && named.dev === opened.dev && named.ino === opened.ino
+        );
+      };
+      if (
+        !opened.isFile() ||
+        opened.dev !== entry.dev ||
+        opened.ino !== entry.ino ||
+        !(await stillAtPath())
+      )
         throw new Error("Cannot confirm open worktree path");
       if (opened.size > remaining) throw new Error("Too many bytes to compare");
       const digest = createHash("sha256");
@@ -163,7 +184,7 @@ export async function worktreeFiles(cwd: string) {
       if (
         after.ctimeNs !== opened.ctimeNs ||
         after.size !== opened.size ||
-        (await readlink(location)) !== path
+        !(await stillAtPath())
       )
         throw new Error("Worktree file changed while reading");
       files.set(name, `${opened.mode}:${digest.digest("hex")}`);

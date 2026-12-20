@@ -310,6 +310,10 @@ test("dispatch reports whether work remains after a child exits without finish",
     ["edited", /Changes detected since dispatch; they are unverified/],
     ["line-endings", /Changes detected since dispatch; they are unverified/],
     ["unchanged", /No changes detected since dispatch/],
+    [
+      "ignored-edit",
+      /No changes detected since dispatch in tracked or non-ignored files\. Whether ignored files changed is unknown\./,
+    ],
     ["staged-existing-deletion", /No changes detected since dispatch/],
     ["force-staged-ignored", /Whether files changed since dispatch is unknown/],
     [
@@ -329,6 +333,28 @@ test("dispatch reports whether work remains after a child exits without finish",
   ] as const) {
     await t.test(scenario, async (t) => {
       const { ctx, call } = fixture(t, run);
+      if (
+        scenario === "invalid-filename" ||
+        scenario === "invalid-ignored-filename"
+      ) {
+        const probe = Buffer.concat([
+          Buffer.from(`${ctx.cwd}/.git/`),
+          Buffer.from([0xff]),
+        ]);
+        try {
+          writeFileSync(probe, "");
+        } catch (error) {
+          if (
+            !["EILSEQ", "EINVAL"].includes(
+              (error as NodeJS.ErrnoException).code ?? "",
+            )
+          )
+            throw error;
+          t.skip("Fixture filesystem rejects invalid UTF-8 names");
+          return;
+        }
+        rmSync(probe);
+      }
       const bin = join(ctx.cwd, ".git", "bin");
       mkdirSync(bin);
       const path = process.env.PATH;
@@ -372,6 +398,10 @@ test("dispatch reports whether work remains after a child exits without finish",
           ["update-index", "--assume-unchanged", "partial.txt"],
           { cwd: ctx.cwd },
         );
+      if (scenario === "ignored-edit") {
+        writeFileSync(join(ctx.cwd, ".gitignore"), "ignored.txt\n");
+        writeFileSync(join(ctx.cwd, "ignored.txt"), "old\n");
+      }
       if (scenario === "invalid-ignored-filename")
         writeFileSync(join(ctx.cwd, ".gitignore"), "hidden-*\n");
       const edited =
@@ -391,6 +421,7 @@ ${scenario === "revealed-edit" ? "require('node:child_process').execFileSync('gi
 ${scenario === "unknown" ? "fs.writeFileSync('.git/index', 'cannot read this index');" : ""}
 ${scenario === "staged-existing-deletion" ? "require('node:child_process').execFileSync('git', ['add', '-u', '--', 'partial.txt']);" : ""}
 ${scenario === "worker-deletion" ? "fs.unlinkSync('partial.txt');" : ""}
+${scenario === "ignored-edit" ? "fs.writeFileSync('ignored.txt', 'worker edit\\n');" : ""}
 ${scenario === "force-staged-ignored" ? "require('node:child_process').execFileSync('git', ['add', '-f', '--', 'generated.txt']);" : ""}
 ${scenario === "untracked-now-ignored" ? "fs.writeFileSync('.git/info/exclude', 'generated.txt\\n');" : ""}
 ${scenario === "invalid-filename" ? "fs.writeFileSync(Buffer.from([0xff]), 'worker edit');" : ""}
@@ -438,7 +469,7 @@ ${scenario === "byte-limit" ? "fs.closeSync(fs.openSync('large.txt', 'w')); fs.t
       assert.match(result.content[0].text, /^failed: No finish result\./);
       assert.match(
         result.content[0].text,
-        process.platform === "linux"
+        process.platform === "linux" || process.platform === "darwin"
           ? message
           : /Whether files changed since dispatch is unknown/,
       );
