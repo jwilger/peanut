@@ -1050,10 +1050,13 @@ async function runSnapshotReplay() {
         ? (["medium", "high"] as const)
         : (["high", "medium"] as const)
       ).map((effort) => ({ referenced: true, effort }))
-    : (fresh ? [true, false] : [false, true]).map((referenced) => ({
-        referenced,
-        effort: thinking,
-      }));
+    : (fresh ? [true, false] : [false, true]).map(
+        (referenced) =>
+          ({
+            referenced,
+            effort: thinking,
+          }) as const,
+      );
   for (const { referenced, effort } of arms) {
     const began = performance.now();
     const instruction = snapshot.prompt(referenced);
