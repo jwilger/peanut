@@ -817,3 +817,28 @@ test("an adopted contract can still be left after another extension resets tools
   start(f, "Continue");
   assert.ok(f.tools.includes("switch_role"));
 });
+
+test("a refused conclude withdraws an earlier verified conclusion", async (t) => {
+  let verdicts = 0;
+  const f = fixture(t, async () =>
+    verdicts++
+      ? { status: "failed", summary: "rejected" }
+      : { status: "done", summary: "fixture" },
+  );
+  configure(f.ctx.cwd);
+  start(f, "Model refunds");
+  await f.call("switch_role", { role: "facilitator", reason: "Model refunds" });
+  const agreement = {
+    summary: "slices approved",
+    purpose: "Model refunds",
+    decision: "Approve the refund slices",
+    limits: "None",
+  };
+  assert.equal((await f.call("conclude", agreement)).details.status, "done");
+  assert.notEqual((await f.call("conclude", agreement)).details.status, "done");
+  await f.call("switch_role", { role: "coordinator", reason: "Discuss" });
+  assert.match(
+    f.notes.at(-1)!,
+    /left facilitator without a verified conclusion/,
+  );
+});

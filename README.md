@@ -88,7 +88,8 @@ switch shows one line naming the role, the reason and the model change; the
 role's model policy applies from the next model request. The line also says when
 a contract was left without a verified conclusion. A switch is never approval:
 slice approval and unresolved decisions stay yours. Projects without Peanut
-configuration, and untrusted projects, stay plain pi.
+configuration, and untrusted projects, stay plain pi. See the
+[live observation](eval/auto-role.md) for one run and its cost.
 
 `/role` is an optional override:
 
@@ -97,6 +98,10 @@ configuration, and untrusted projects, stay plain pi.
 - `/role auto` returns to automatic coordination.
 - `/role off` gives plain pi until `/role auto`. A new, resumed or reloaded
   session starts in automatic coordination again.
+
+pi can only switch on its own when Peanut's `switch_role` and `conclude` tools
+are available. A `--tools` list that omits them leaves `/role` as the only way
+to adopt a contract.
 
 For a small, already-approved repair you can handle in one session, start with
 plain pi (`/role off`). Peanut's `/peanut report start` and
