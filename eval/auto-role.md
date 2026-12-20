@@ -31,13 +31,13 @@ Whole assignment, from Peanut's report: 74,874 recorded tokens (coordinator 52,1
 
 ## What went wrong first
 
-The first run (`eval/results/auto-role-1.json`, 14,798 tokens, 26.4 s) is invalid for the delivery request. The script passed pi a tool allowlist that omitted `switch_role` and `conclude`, so pi never registered them. The advice request behaved as expected. On the delivery request the session read the project, changed nothing and asked the user to run `/role project-manager`. That is the behaviour to expect when pi runs with a `--tools` list that excludes Peanut's tools: the coordination guidance still mentions `switch_role`, and the session falls back to asking.
+The first run (`eval/results/auto-role-1.json`, 14,798 tokens, 26.3 s by Peanut's report) is invalid for the delivery request. The script as it then stood passed pi a tool allowlist that omitted `switch_role` and `conclude`, so pi never registered them. The advice request behaved as expected. On the delivery request the session read the project, changed nothing and asked the user to run `/role project-manager`. That is the behaviour to expect when pi runs with a `--tools` list that excludes Peanut's tools: the coordination guidance still mentions `switch_role`, and the session falls back to asking.
 
 ## Limits
 
 - One run, one model pair, one tiny task with an unambiguous request. Nothing here shows how the session chooses on borderline requests, when a facilitator contract fits, or when it should leave a contract.
-- The delivery cost 74,874 tokens for a 12-line change. The [matched engineering trial](engineering.md) found plain pi cheaper for small approved repairs at equal quality. Automatic coordination now routes behaviour-changing requests like this one to the project-manager; `/role off` remains the cheaper path when its checks aren't wanted.
-- Children ran outside the fixture guard. The roles used here, reviewer and verifier, are read-only.
+- The delivery cost 74,874 tokens for a 12-line change. The [matched engineering trial](engineering.md) found plain pi cheaper at equal quality in one matched pair of small approved repairs. Automatic coordination now routes behaviour-changing requests like this one to the project-manager; `/role off` remains the cheaper path when its checks aren't wanted.
+- Children ran outside the fixture guard and outside the session's read-only credential wrapper. The roles used here, reviewer and verifier, are read-only.
 
 ## Next question
 
