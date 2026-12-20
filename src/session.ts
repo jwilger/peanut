@@ -148,7 +148,25 @@ async function assess({
   return verdict(result.summary, conditions.length);
 }
 
+async function unfinishedChanges(cwd: string, base: Baseline) {
+  const unknown =
+    "Whether files changed since dispatch is unknown; inspect the worktree before continuing.";
+  const current = await snapshot(cwd).catch(() => undefined);
+  // A visibility change can itself alter a fingerprint without a file edit.
+  if (!current || base.mayHideChanges || current.mayHideChanges) return unknown;
+  const changed =
+    current.files.size !== base.files.size ||
+    [...current.files].some(
+      ([path, fingerprint]) => base.files.get(path) !== fingerprint,
+    );
+  if (changed)
+    return "Changes detected since dispatch; they are unverified. Inspect the worktree before continuing.";
+  return "No changes detected since dispatch in tracked or non-ignored files.";
+}
+
 function worker(
+  cwd: string,
+  base: Baseline,
   brief: Brief,
   role: Role,
   launch: Launch,
@@ -173,10 +191,15 @@ function worker(
       level === 0 ? observations : "",
       feedback,
     ].join("\n");
-    const { summary, status } = await launch(role, task, {
+    const { summary, status, failureReason } = await launch(role, task, {
       level,
       observe: row.attempts === 1 ? observe : undefined,
     });
+    if (status === "failed" && failureReason === "missing-finish")
+      return {
+        status,
+        summary: `${summary.trimEnd()}\n${await unfinishedChanges(cwd, base)}`,
+      };
     previous = summary;
     if (status === "done") {
       const { human } = await judge({ summary });
@@ -387,7 +410,7 @@ export async function run(
     }
     const capability =
       s.mapping.roles?.[role.name]?.capability ?? role.needs.capability;
-    const work = worker(brief, role, launch, judge, row);
+    const work = worker(cwd, base, brief, role, launch, judge, row);
     // Live preconditions already ran before the first paid judgment.
     return dispatch(
       { ...role, pre: [] },

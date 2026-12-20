@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -297,6 +303,84 @@ test("conclude still stops on failed required checks before verification", async
   assert.equal(result.details.status, "failed");
   assert.match(result.details.summary, /test suite passes/i);
   assert.equal(f.reviewed.length, 0);
+});
+
+test("dispatch reports whether work remains after a child exits without finish", async (t) => {
+  for (const [scenario, message] of [
+    ["edited", /Changes detected since dispatch; they are unverified/],
+    ["unchanged", /No changes detected since dispatch/],
+    ["unknown", /Whether files changed since dispatch is unknown/],
+    ["hidden-edit", /Whether files changed since dispatch is unknown/],
+    ["revealed-edit", /Whether files changed since dispatch is unknown/],
+  ] as const) {
+    await t.test(scenario, async (t) => {
+      const { ctx, call } = fixture(t, run);
+      const bin = join(ctx.cwd, ".git", "bin");
+      mkdirSync(bin);
+      const path = process.env.PATH;
+      process.env.PATH = `${bin}:${path}`;
+      t.after(() => {
+        process.env.PATH = path;
+      });
+      mkdirSync(join(ctx.cwd, ".pi"));
+      writeFileSync(
+        join(ctx.cwd, ".pi", "peanut.json"),
+        JSON.stringify({
+          checks: { test: "false", static: "true" },
+          paths: { tests: ["*.test.mjs"] },
+        }),
+      );
+      const partial = join(ctx.cwd, "partial.txt");
+      const existing = join(ctx.cwd, "already-dirty.txt");
+      writeFileSync(existing, "previous work\n");
+      writeFileSync(partial, "original bytes\n");
+      execFileSync("git", ["add", "partial.txt"], { cwd: ctx.cwd });
+      if (scenario === "revealed-edit")
+        writeFileSync(partial, "previous hidden work\n");
+      if (scenario === "hidden-edit" || scenario === "revealed-edit")
+        execFileSync(
+          "git",
+          ["update-index", "--assume-unchanged", "partial.txt"],
+          { cwd: ctx.cwd },
+        );
+      const edited = scenario === "edited" || scenario === "hidden-edit";
+      writeFileSync(
+        join(bin, "pi"),
+        `#!${process.execPath}
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+fs.appendFileSync('.git/worker-calls', 'worker\\n');
+assert.match(fs.readFileSync(0, 'utf8'), /name: implementer/);
+${edited ? "fs.writeFileSync('partial.txt', 'worker edit\\n');" : ""}
+${scenario === "revealed-edit" ? "require('node:child_process').execFileSync('git', ['update-index', '--no-assume-unchanged', 'partial.txt']);" : ""}
+${scenario === "unknown" ? "fs.writeFileSync('.git/index', 'cannot read this index');" : ""}
+`,
+        { mode: 0o700 },
+      );
+      const result = await call("dispatch", {
+        role: "implementer",
+        objective: "Fix fixture behavior",
+        boundary: "partial.txt only",
+        result: "Passing checks",
+      });
+      assert.equal(result.details.status, "failed");
+      assert.equal(
+        readFileSync(join(ctx.cwd, ".git", "worker-calls"), "utf8"),
+        "worker\n",
+      );
+      assert.equal(readFileSync(existing, "utf8"), "previous work\n");
+      assert.equal(
+        readFileSync(partial, "utf8"),
+        edited
+          ? "worker edit\n"
+          : scenario === "revealed-edit"
+            ? "previous hidden work\n"
+            : "original bytes\n",
+      );
+      assert.match(result.content[0].text, /^failed: No finish result\./);
+      assert.match(result.content[0].text, message);
+    });
+  }
 });
 
 test("interactive roles preserve live session tools without activating excluded tools", async (t) => {

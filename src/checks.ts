@@ -57,7 +57,8 @@ export async function snapshot(cwd: string) {
   const files = new Map<string, string>();
   // Keep the index as well as the bytes: staging a change and restoring the
   // working copy must not hide it. NUL separators preserve unusual filenames.
-  const index = await git(cwd, "ls-files", "--stage", "-z");
+  const index = await git(cwd, "ls-files", "-v", "--stage", "-z");
+  let mayHideChanges = false;
   const modified = await git(
     cwd,
     "diff",
@@ -76,14 +77,20 @@ export async function snapshot(cwd: string) {
   for (const entry of index.split("\0").filter(Boolean)) {
     const tab = entry.indexOf("\t");
     const name = entry.slice(tab + 1);
-    files.set(name, (files.get(name) ?? "") + entry.slice(0, tab));
+    // -v exposes skip-worktree (S) and assume-unchanged (lowercase).
+    // Git's diff need not report working-tree changes for those entries.
+    const tag = entry[0];
+    const stage = entry.slice(2, tab);
+    if (tag === "S" || /[a-z]/.test(tag) || stage.startsWith("160000 "))
+      mayHideChanges = true;
+    files.set(name, (files.get(name) ?? "") + stage);
   }
   // Clean tracked files already have a content hash in the index.
   for (const name of (modified + others).split("\0").filter(Boolean)) {
     const staged = files.get(name) ?? "untracked";
     files.set(name, `${staged}:${await fingerprint(join(cwd, name))}`);
   }
-  return { head: await head(cwd), files };
+  return { head: await head(cwd), files, mayHideChanges };
 }
 
 function command(

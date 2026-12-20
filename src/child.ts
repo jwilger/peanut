@@ -20,6 +20,7 @@ type Options = {
 type Finish = Static<typeof finishResult>;
 type Result = {
   status: Finish["status"] | "failed";
+  failureReason?: "missing-finish";
   summary: string;
   cost: number;
   tokens: number;
@@ -213,7 +214,11 @@ export async function child(options: Options): Promise<Result> {
           ),
         );
       if (assistantError) return resolve(failed(assistantError));
-      if (!result) return resolve(failed(`No finish result. ${stderr}`));
+      if (!result)
+        return resolve({
+          ...failed(`No finish result. ${stderr}`),
+          failureReason: "missing-finish",
+        });
       // A finish without a complete assistant reading did not measure zero.
       resolve({
         ...result,
