@@ -30,6 +30,7 @@ import * as fresh from "./engineering-fresh.mjs";
 import * as audited from "./engineering-audited.mjs";
 import { coupled, coupledFresh } from "./engineering-coupled.mjs";
 import { effortFresh, effortPilot } from "./engineering-effort.mjs";
+import { architectureCase } from "./engineering-architecture.mjs";
 import { exampleFresh, examplePilot } from "./engineering-examples.mjs";
 import {
   checkReplay,
@@ -78,13 +79,24 @@ const exampleCase =
     : caseName === "example-fresh"
       ? exampleFresh
       : undefined;
+const architecture = /^(?:architecture)-(pilot|fresh)-(inline|shared)$/.exec(
+  caseName,
+);
+const revisionCase =
+  architecture &&
+  architectureCase(
+    architecture[1] === "pilot" ? "pilot" : "fresh",
+    architecture[2] === "shared",
+  );
 const noDispatch =
+  revisionCase !== null ||
   exampleCase !== undefined ||
   effortCase ||
   sliceCase ||
   caseName === "plain-pilot" ||
   caseName === "plain-fresh";
 const coupledCase =
+  revisionCase ??
   exampleCase ??
   (caseName === "effort-pilot"
     ? effortPilot
@@ -1062,8 +1074,9 @@ else if (applicabilityCase) await runApplicabilityReplay();
 else if (replayCase) await runSubmissionReplay();
 else {
   if (mode === "--run") assert.equal(process.env.PEANUT_LIVE, "yes");
-  const arms =
-    caseName === "slice-pilot"
+  const arms = revisionCase
+    ? ["direct"]
+    : caseName === "slice-pilot"
       ? ["direct", "delegated"]
       : caseName === "slice-fresh"
         ? ["delegated", "direct"]
