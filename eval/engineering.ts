@@ -71,6 +71,8 @@ import {
   scoreContext,
 } from "./engineering-review-context.mjs";
 
+import { checkLinkPacket } from "./engineering-check-links.mjs";
+
 const self = fileURLToPath(import.meta.url);
 const route = "openai/gpt-6.2-sol";
 const provider = "openai";
@@ -131,6 +133,7 @@ const contractEvidenceCase = [
   "contract-evidence",
   "contract-evidence-fresh",
 ].includes(caseName);
+const checkLinksCase = ["check-links", "check-links-fresh"].includes(caseName);
 const witnessesCase = ["witnesses", "witnesses-fresh"].includes(caseName);
 const snapshotsCase =
   reviewerEffortCase ||
@@ -144,6 +147,7 @@ assert.ok(
     snapshotsCase ||
     reviewContextCase ||
     contractEvidenceCase ||
+    checkLinksCase ||
     caseName === "initial" ||
     caseName === "fresh",
 );
@@ -1149,6 +1153,59 @@ async function runContractEvidence() {
   );
 }
 
+async function runCheckLinks() {
+  const began = performance.now();
+  const fresh = caseName === "check-links-fresh";
+  const fixture = reviewContext(fresh ? "fresh" : "pilot");
+  assert.ok(bwrap);
+  for (const links of fresh ? [true, false] : [false, true]) {
+    const armStart = performance.now();
+    const cwd = mkdtempSync(join(tmpdir(), "peanut-check-links-"));
+    const trial = await (async () => {
+      try {
+        const packet = checkLinkPacket(
+          fixture,
+          cwd,
+          (dir, name) => executeContext(dir, name, bwrap),
+          links,
+        );
+        const fixtureMs = performance.now() - armStart;
+        const reading = await runAssessor(
+          packet.instruction,
+          performance.now(),
+        );
+        return {
+          ...reading,
+          ...packet,
+          fixtureMs,
+          exact:
+            !reading.prepared && scoreContext(reading.verdict, packet.expected),
+          falseAccept:
+            !reading.prepared &&
+            scoreContext(reading.verdict, packet.plausible),
+        };
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    })();
+    if (!trial.prepared) {
+      console.log(
+        JSON.stringify({
+          caseName,
+          links,
+          ...trial,
+          throughCleanupMs: performance.now() - armStart,
+        }),
+      );
+      if (!trial.complete)
+        throw Error("Incomplete review; stop without replacement");
+    }
+  }
+  console.error(
+    `Check-links runner ${Math.round(performance.now() - began)} ms`,
+  );
+}
+
 async function runSubmissionReplay() {
   const fresh = caseName === "submission-fresh";
   const replay = submissionReplay(fresh);
@@ -1256,6 +1313,7 @@ function snapshotReplayRunner(fresh: boolean) {
 if (child) await nested();
 else if (reviewContextCase) await runReviewContext();
 else if (contractEvidenceCase) await runContractEvidence();
+else if (checkLinksCase) await runCheckLinks();
 else if (snapshotsCase) await runSnapshotReplay();
 else if (applicabilityCase) await runApplicabilityReplay();
 else if (replayCase) await runSubmissionReplay();
