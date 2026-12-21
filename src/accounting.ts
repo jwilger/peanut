@@ -104,6 +104,7 @@ function summarize(
     overhead = new Meter(),
     other = new Meter(),
     nested = new Meter();
+  const coordinatorRoutes = new Map<string, Meter>();
   let failedTurns = 0;
   for (const entry of entries) {
     if (entry.type === "compaction" || entry.type === "branch_summary")
@@ -111,16 +112,29 @@ function summarize(
     if (entry.type === "usage") other.observe(entry.usage);
     if (entry.type !== "message") continue;
     if (entry.message.role === "assistant") {
-      coordinator.observe(entry.message.usage);
+      const { provider, model, thinkingLevel, responseModel, usage } =
+        entry.message;
+      const served =
+        responseModel && responseModel !== model ? ` → ${responseModel}` : "";
+      const route = `${provider}/${model} ${thinkingLevel ?? "(effort unknown)"}${served}`;
+      const meter = coordinatorRoutes.get(route) ?? new Meter();
+      meter.observe(usage);
+      coordinatorRoutes.set(route, meter);
       if (["error", "aborted", "length"].includes(entry.message.stopReason))
         failedTurns++;
     } else if (entry.message.role === "toolResult" && entry.message.usage)
       other.observe(entry.message.usage);
   }
   for (let i = 0; i < window.failedCompactions; i++) overhead.observe();
+  for (const meter of coordinatorRoutes.values()) coordinator.add(meter);
   const lines = [
     `Assignment (${Math.round(performance.now() - window.start)} ms elapsed, including pauses)`,
     `Coordinator: ${coordinator.text()} (${failedTurns} failed/incomplete assistant turn(s))`,
+    ...Array.from(
+      coordinatorRoutes,
+      ([route, meter]) =>
+        `  Coordinator route ${route}: ${meter.count} turn(s), ${meter.text()}`,
+    ),
     `Compaction/summaries: ${overhead.text()}`,
     `Other native usage: ${other.text()}`,
   ];

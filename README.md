@@ -254,9 +254,23 @@ those markers. `/peanut report` displays the closed report until the next
 assignment or session switch; `/peanut report history` retains the historical
 model-calibration view. The assignment report includes wall time (including
 pauses), coordinator and nested role usage, observed verification outcomes and
-known gaps. It reports estimates and recorded usage, not actual charges or
+known gaps. Coordinator route lines break down the parent total by provider,
+model and requested pi thinking level; an arrow shows a differing response model.
+These are subtotals, not extra usage or proof of which contract was active.
+It reports estimates and recorded usage, not actual charges or
 unobserved retries. If there is no assignment report, `/peanut report` shows
 historical calibration as before.
+
+To trial a less expensive manager, override only `roles.project-manager.capability`
+in your personal mapping and check `/peanut models` before the next role entry.
+Keep independent review, verification and acceptance criteria fixed. Prefer direct
+work for a cohesive change; delegate to replace a distinct pass or get independent
+judgment, not to hit a quota. For each comparable delivery, save the closed report
+before switching sessions and note acceptance, retries, human corrections and later
+rework. Count failed attempts too. Compare total usage and time per accepted result,
+not just the manager's token rate. Investigate any missed requirement or lost owner
+decision before trying lower effort; escalate unresolved risks rather than repeating
+an unchanged attempt. Restore the prior override to roll back.
 
 `peanut.jsonl` in the agent directory contains measurement rows, not prompts or a
 workflow ledger. Delete it to start a fresh comparison. Cost per success includes

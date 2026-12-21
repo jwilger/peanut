@@ -71,13 +71,18 @@ test("reports a closed assignment separately from lifetime and historical dispat
   const say = (
     tokens: ReturnType<typeof usage>,
     stopReason: "stop" | "error" = "stop",
+    route: {
+      model: string;
+      thinkingLevel?: "high" | "medium";
+      responseModel?: string;
+    } = { model: "model" },
   ) =>
     manager.appendMessage({
       role: "assistant",
       content: [],
       api: "openai-completions",
       provider: "fixture",
-      model: "model",
+      ...route,
       stopReason,
       usage: tokens,
       timestamp: 0,
@@ -100,7 +105,11 @@ test("reports a closed assignment separately from lifetime and historical dispat
   assert.match(await command("report"), /fixture\/old/);
   assert.match(await command("report start"), /started/i);
   say(usage(4, 2, 1, 0), "error");
-  const current = say(usage(10, 1, 2));
+  const current = say(usage(10, 1, 2), "stop", {
+    model: "primary",
+    thinkingLevel: "high",
+    responseModel: "served",
+  });
   manager.appendUsage("another-tool", "fixture", "other", usage(3, 0, 3));
   manager.appendCompaction(
     "fixture",
@@ -125,6 +134,14 @@ test("reports a closed assignment separately from lifetime and historical dispat
     /Compaction\/summaries: 2 tokens.*partial: 1 missing token reading/,
   );
   assert.match(closed, /Other native usage: 6 tokens/);
+  assert.match(
+    closed,
+    /Coordinator route fixture\/model \(effort unknown\): 1 turn\(s\), 7 tokens/,
+  );
+  assert.match(
+    closed,
+    /Coordinator route fixture\/primary high → served: 1 turn\(s\), 13 tokens/,
+  );
   assert.match(closed, /Total: 28 tokens/);
   assert.match(closed, /price unknown/i);
   assert.match(closed, /no conclude outcome/i);
@@ -132,4 +149,13 @@ test("reports a closed assignment separately from lifetime and historical dispat
   say(usage(9000, 0, 1));
   assert.equal(await command("report"), closed);
   assert.match(await command("report history"), /fixture\/old/);
+
+  await command("report start");
+  for (const thinkingLevel of ["high", "medium", "high"] as const)
+    say(usage(4, 3, 1), "stop", { model: "primary", thinkingLevel });
+  const mixed = await command("report end");
+  assert.match(mixed, /fixture\/primary high: 2 turn\(s\), 16 tokens/);
+  assert.match(mixed, /fixture\/primary medium: 1 turn\(s\), 8 tokens/);
+  assert.match(mixed, /Total: 24 tokens .*\$0\.750000/);
+  assert.doesNotMatch(mixed, /served|effort unknown/);
 });
