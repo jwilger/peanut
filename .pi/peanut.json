@@ -1,4 +1,5 @@
 {
+  "deliveryObserver": "node scripts/observe-delivery.mjs",
   "checks": { "test": "npm test", "static": "npm run check" },
   "paths": { "tests": ["test/**"] }
 }
