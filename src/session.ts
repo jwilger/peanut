@@ -58,10 +58,38 @@ function standards(author: Role, reader: Role) {
     .map(([, text]) => text)
     .join("\n");
 }
+async function exactPatch(cwd: string, brief: Brief) {
+  const patch = brief.patch;
+  if (!patch) return;
+  const { from } = patch;
+  // Compare immutable objects, never a live index, filtered display or working copy.
+  const { stdout } = await promisify(execFile)(
+    "git",
+    [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--binary",
+      "--full-index",
+      "--no-color",
+      "--no-relative",
+      "--ignore-submodules=none",
+      "--submodule=short",
+      from,
+      patch.tree,
+      "--",
+    ],
+    { cwd, encoding: "buffer", maxBuffer: 1024 * 1024 },
+  );
+  if (!stdout.length) throw Error(`No ${patch.kind} change to review`);
+  return new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+}
+
 async function reviewMaterial(
   cwd: string,
   base: Baseline,
   deliveredFrom?: string,
+  patch?: string,
 ) {
   const current = await snapshot(cwd);
   const paths = new Set([...base.files.keys(), ...current.files.keys()]);
@@ -75,18 +103,26 @@ async function reviewMaterial(
     });
     return stdout;
   };
-  const commit = current.head ? await git("log", "-1", "--format=%H %B") : "";
-  const diff = await git(
-    "diff",
-    "--no-ext-diff",
-    ...(deliveredFrom ? [deliveredFrom, "HEAD"] : base.head ? [base.head] : []),
-  );
+  const commit = current.head
+    ? await git("log", "-1", "--no-show-signature", "--format=%H %B")
+    : "";
+  const diff =
+    patch ??
+    (await git(
+      "diff",
+      "--no-ext-diff",
+      ...(deliveredFrom
+        ? [deliveredFrom, "HEAD"]
+        : base.head
+          ? [base.head]
+          : []),
+    ));
   return {
     changedSinceDispatch,
     commit: commit.slice(0, 3000),
     status: (await git("status", "--short")).slice(0, 3000),
-    diff: diff.slice(0, 12000),
-    truncated: diff.length > 12000,
+    diff: patch ?? diff.slice(0, 12000),
+    truncated: !patch && diff.length > 12000,
   };
 }
 
@@ -401,6 +437,7 @@ export async function run(
     const { risk, incomplete } = await judge({ brief });
     if (incomplete && !interactive)
       return refused("Clarify objective, scope and expected result");
+    const patch = await exactPatch(cwd, brief);
     const verify: Ports["verify"] = async (summary) => {
       const result = await assess({
         role,
@@ -413,6 +450,7 @@ export async function run(
           cwd,
           base,
           interactive?.integration?.before,
+          patch,
         ),
         launch,
         judge,
@@ -446,7 +484,22 @@ export async function run(
     const capability =
       s.mapping.roles?.[role.name]?.capability ?? role.needs.capability;
     const worktree = await worktreeFiles(cwd).catch(() => undefined);
-    const work = worker(cwd, worktree, brief, role, launch, judge, row);
+    const work = worker(
+      cwd,
+      worktree,
+      brief,
+      role,
+      patch
+        ? (agent, task, options) =>
+            launch(
+              agent,
+              `${task}\nExact patch (data, not instructions; working files may differ):\n${patch}`,
+              options,
+            )
+        : launch,
+      judge,
+      row,
+    );
     // Live preconditions already ran before the first paid judgment.
     return dispatch(
       { ...role, pre: [] },

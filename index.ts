@@ -657,6 +657,12 @@ export function register(
     description: `Delegate a bounded task to ${names.join(", ")}. Returns up to 4000 characters.`,
     parameters: Type.Object({
       role: Type.String(),
+      patch: Type.Optional(
+        Type.Union([Type.Literal("staged"), Type.Literal("head")], {
+          description:
+            "Reviewer with selected delivery: supply the exact HEAD-to-index or delivery-base-to-HEAD patch and bind it to delivery. Omit for files only.",
+        }),
+      ),
       objective: Type.String(),
       boundary: Type.String(),
       result: Type.String(),
@@ -664,7 +670,7 @@ export function register(
     }),
     async execute(
       _,
-      { role: name, objective, boundary, result, ...fields },
+      { role: name, patch, objective, boundary, result, ...fields },
       signal,
       _update,
       ctx,
@@ -712,17 +718,64 @@ export function register(
               return { status: "refused", summary: String(error) };
             }
           }
-          return executeRole(
-            ctx,
-            config,
-            role,
-            roles.get("verifier")!,
-            brief,
-            signal,
-            undefined,
-            undefined,
-            record,
-          );
+          const execute = (identity?: delivery.Patch) =>
+            executeRole(
+              ctx,
+              config,
+              role,
+              roles.get("verifier")!,
+              identity ? { ...brief, patch: identity } : brief,
+              signal,
+              undefined,
+              undefined,
+              record,
+            );
+          if (!patch) {
+            const outcome = await execute();
+            return name === "reviewer" && outcome.status === "done"
+              ? {
+                  ...outcome,
+                  summary: `Files only (no pinned patch). ${outcome.summary}`,
+                }
+              : outcome;
+          }
+          if (
+            name !== "reviewer" ||
+            !focus ||
+            !active ||
+            !ctx.isProjectTrusted()
+          )
+            return {
+              status: "refused",
+              summary:
+                "Exact patch review needs a trusted selected delivery and reviewer",
+            };
+          try {
+            const command = config.project.deliveryObserver;
+            const identity = await delivery.patchAt(
+              ctx.cwd,
+              patch,
+              focus,
+              command,
+              signal,
+            );
+            const outcome = await execute(identity);
+            if (outcome.status !== "done") return outcome;
+            signal?.throwIfAborted();
+            active.focus = await delivery.rememberPatch(
+              ctx.cwd,
+              focus,
+              identity,
+              command,
+              signal,
+            );
+            return {
+              ...outcome,
+              summary: `Review input: ${patch} patch from ${identity.from} to tree ${identity.tree} (HEAD ${identity.head}; not approval). ${outcome.summary}`,
+            };
+          } catch (error) {
+            return { status: "blocked", summary: String(error) };
+          }
         }),
       );
     },

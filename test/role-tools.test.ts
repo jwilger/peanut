@@ -154,6 +154,23 @@ test("interactive handoffs require the agreement, not bare assent or the worker 
   };
   await call("delivery", { id: "choice", scope: "local", ...agreement });
   await call("dispatch", { ...task, ...agreement });
+  // Reach the handoff verifier after the manager's commit preflight.
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgSign=false",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "Choice",
+    ],
+    { cwd: ctx.cwd },
+  );
   await call("conclude", { summary: "all checks pass", ...agreement });
   assert.equal(briefs.length, 2);
   for (const brief of briefs) {

@@ -58,7 +58,16 @@ export const deliveryInput = T.Object(
   },
   { additionalProperties: false },
 );
+const patchIdentity = T.Object({
+  kind: T.Union([T.Literal("staged"), T.Literal("head")]),
+  tree: oid,
+  head: oid,
+  from: oid,
+  replayedTo: T.Optional(oid),
+});
+export type Patch = Static<typeof patchIdentity>;
 const pending = T.Object({
+  patch: T.Optional(patchIdentity),
   id: text,
   purpose: text,
   decision: text,
@@ -168,6 +177,79 @@ export async function current(cwd: string, focus?: Pending) {
     throw Error("Use delivery to reconcile and select unfinished work first");
   return items;
 }
+// This is the input to a completed review, not a verdict or permission.
+export async function patchAt(
+  cwd: string,
+  kind: Patch["kind"],
+  item: Pending,
+  command?: string,
+  signal?: AbortSignal,
+): Promise<Patch> {
+  const { record } = await reconcile(cwd, command, item, signal);
+  const head = await revision(cwd);
+  if (!head) throw Error("Patch review needs an existing HEAD");
+  if (record?.state === "merged" && (kind !== "head" || head !== record.source))
+    throw Error(
+      `Review the merged assignment's source ${record.source}, not the integration checkout`,
+    );
+  const from = kind === "staged" ? head : item.base;
+  if (!from) throw Error("HEAD review needs a delivery baseline");
+  const tree =
+    kind === "staged"
+      ? await git(cwd, "write-tree")
+      : await git(cwd, "rev-parse", `${head}^{tree}`);
+  return { kind, head, tree, from };
+}
+
+export async function rememberPatch(
+  cwd: string,
+  focus: Pending,
+  patch: Patch,
+  command?: string,
+  signal?: AbortSignal,
+) {
+  const now = await patchAt(cwd, patch.kind, focus, command, signal);
+  const items = await current(cwd, focus);
+  if (now.head !== patch.head || now.tree !== patch.tree)
+    throw Error("Patch changed during review; inspect and review again");
+  const next = {
+    ...items.find((i) => i.id === focus.id)!,
+    patch,
+    version: randomUUID(),
+  };
+  await replace(
+    cwd,
+    items,
+    items.map((i) => (i.id === focus.id ? next : i)),
+  );
+  return next;
+}
+
+async function matchesPatch(cwd: string, patch: Patch, source: string) {
+  if (patch.replayedTo) return patch.replayedTo === source;
+  if (patch.kind === "head") return patch.head === source;
+  return (
+    patch.tree === (await git(cwd, "rev-parse", `${source}^{tree}`)) &&
+    patch.head ===
+      (await git(
+        cwd,
+        "show",
+        "-s",
+        "--no-show-signature",
+        "--format=%P",
+        source,
+      ))
+  );
+}
+
+async function checkPatch(cwd: string, item: Pending, source: string) {
+  const patch = item.patch;
+  if (patch && !(await matchesPatch(cwd, patch, source)))
+    throw Error(
+      `Source ${source} differs from reviewed ${patch.kind} patch (HEAD ${patch.head}, tree ${patch.tree}); review the new patch`,
+    );
+}
+
 export async function settle(cwd: string, focus: Pending, failure?: string) {
   const items = await current(cwd, focus);
   const next = failure
@@ -403,6 +485,11 @@ export async function select(
       expected === (await git(cwd, "rev-parse", `${row.base}^{tree}`))
     )
       throw Error("Rebased source differs from the reviewed change");
+    // Keep the input actually supplied. A replay proves equivalence, not a new review.
+    if (item.patch && !(await matchesPatch(cwd, item.patch, head))) {
+      await checkPatch(cwd, item, old.source);
+      item = { ...item, patch: { ...item.patch, replayedTo: head } };
+    }
     item = {
       ...item,
       base: row.base,
@@ -414,6 +501,7 @@ export async function select(
       throw Error("Commit the reviewed source first");
     if (item.base)
       await git(cwd, "merge-base", "--is-ancestor", item.base, head);
+    await checkPatch(cwd, item, head);
     item = { ...item, source: head };
   }
   const focus = {
@@ -426,7 +514,24 @@ export async function select(
     (a, b) => a.opened - b.opened,
   );
   await replace(cwd, items, next);
-  return { focus, report: `Selected ${id}. ${summary(next, facts)}\n${local}` };
+  return {
+    focus,
+    report: `Selected ${id}. ${preview(cwd, head, focus, row)}\n${summary(next, facts)}\n${local}`,
+  };
+}
+
+function preview(
+  cwd: string,
+  head: string | null,
+  item: Pending,
+  row?: Inventory["items"][number],
+) {
+  const local = `Checkout ${cwd} HEAD ${head ?? "unborn"}; baseline ${item.base ?? "unborn"}`;
+  const patch = item.patch
+    ? `; ${item.patch.kind} patch tree ${item.patch.tree} at ${item.patch.head}`
+    : "";
+  if (item.scope === "local") return local + patch;
+  return `${local}${patch}; target ${item.target}; pinned ${item.source ?? "none"}; observed source ${row?.source ?? "unknown"}; result ${row?.result ?? "unknown"}; checked ${row?.checked ?? "not established"}`;
 }
 
 export async function reconcile(
@@ -451,23 +556,43 @@ export async function evidence(
   record?: Inventory["items"][number];
 }> {
   const { record, policy } = await reconcile(cwd, command, item, signal);
+  const head = await revision(cwd);
+  const context = preview(cwd, head, item, record);
   if (await git(cwd, "status", "--porcelain", "--untracked-files=no"))
     throw Error(
-      "Tracked changes differ from HEAD; verify the committed revision in a clean checkout",
+      `Tracked changes differ from HEAD; verify the committed revision in a clean checkout. ${context}`,
     );
-  const head = await revision(cwd);
-  if (item.scope === "local") return { head, policy };
+  if (item.scope === "local") {
+    if (!head || head === item.base)
+      throw Error(
+        `No new commit; select the checkout containing the committed change. ${context}`,
+      );
+    if (item.base) {
+      try {
+        await git(cwd, "merge-base", "--is-ancestor", item.base, head);
+      } catch {
+        throw Error(
+          `Cannot establish descent from baseline; check history and checkout. ${context}`,
+        );
+      }
+    }
+    await checkPatch(cwd, item, head);
+    return { head, policy };
+  }
   if (!record || record.source !== item.source || !item.source)
     throw Error(
-      "Missing or changed assignment, target or reviewed source; reconcile before concluding",
+      `Missing or changed assignment, target or reviewed source; reconcile before concluding. ${context}`,
     );
+  await checkPatch(cwd, item, item.source);
   if (item.scope === "pr") {
     if (
       record.state !== "open" ||
       head !== item.source ||
       record.checked !== head
     )
-      throw Error("Verify PR handoff and required checks on its reviewed head");
+      throw Error(
+        `Verify open PR handoff; check out the pinned source and verify required checks there. ${context}`,
+      );
     return { head, record, policy };
   }
   if (
@@ -478,7 +603,7 @@ export async function evidence(
     head !== record.result
   )
     throw Error(
-      "Verify integration and required checks on the checked-out result",
+      `Verify integration and target transition; check out the result and verify required checks there. ${context}`,
     );
   if (
     item.scope === "release" &&

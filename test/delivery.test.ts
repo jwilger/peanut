@@ -166,7 +166,10 @@ function repo(t: TestContext, remote = true) {
             return {
               status: "done",
               summary: prompt.includes("Judge only these conditions")
-                ? "1 PASS fixture:1 verified\n2 PASS fixture:1 reviewed"
+                ? "1 PASS fixture:1 verified\n2 PASS fixture:1 reviewed" +
+                  (prompt.includes("Every blocker cites")
+                    ? "\n3 PASS fixture:1 scope"
+                    : "")
                 : "reviewed",
               tokens: 1,
               cost: 1,
@@ -211,6 +214,197 @@ function repo(t: TestContext, remote = true) {
     hooks,
   };
 }
+
+const review = {
+  ...agreement,
+  role: "reviewer",
+  objective: "Inspect export correction",
+  boundary: "file",
+  result: "Findings and gaps",
+};
+
+test("staged patch is immutable across review and bound to the committed tree in a linked checkout", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  await a.enter();
+  await a.call("delivery", local);
+  const linked = join(r.dir, "linked");
+  r.git("worktree", "add", "-q", "--detach", linked, r.base);
+  const b = r.session(linked);
+  await b.enter();
+  await b.call("delivery", { id: local.id });
+  const file = join(linked, "file");
+  writeFileSync(file, "a".repeat(13000) + "STAGED_END");
+  r.git("-C", linked, "add", "file");
+  const tree = r.git("-C", linked, "write-tree");
+  writeFileSync(file, "WORKTREE_ONLY");
+  const outcome = await b.call("dispatch", { ...review, patch: "staged" });
+  assert.equal(outcome.details.status, "done", outcome.details.summary);
+  for (const prompt of r.prompts) {
+    assert.ok(
+      prompt.includes("STAGED_END") &&
+        prompt.includes(tree) &&
+        prompt.includes(r.base),
+    );
+    assert.ok(!prompt.includes("WORKTREE_ONLY"));
+  }
+  assert.ok(outcome.content[0].text.includes(tree));
+  r.git("-C", linked, "commit", "-qm", "fix");
+  r.git("-C", linked, "restore", "file");
+  const c = r.session(linked);
+  await c.enter();
+  await c.call("delivery", { id: local.id });
+  const finish = await c.call("conclude", done);
+  assert.equal(finish.details.status, "done", finish.details.summary);
+  assert.ok(r.prompts.at(-1)?.includes(tree));
+});
+
+test("files-only review does not replace pinned HEAD evidence when the source changes", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  await a.enter();
+  await a.call("delivery", local);
+  const source = r.commit("first");
+  const request = { ...review, patch: "head" };
+  const result = await a.call("dispatch", request);
+  assert.equal(result.details.status, "done", result.details.summary);
+  assert.ok(result.content[0].text.includes(source));
+  r.commit("second");
+  assert.match(
+    (await a.call("dispatch", review)).content[0].text,
+    /files only/i,
+  );
+  assert.notEqual(
+    (await a.call("delivery", { id: local.id, checkpoint: true })).details
+      .status,
+    "done",
+  );
+  await a.call("delivery", { id: local.id });
+  const stale = await a.call("conclude", done);
+  assert.equal(stale.details.status, "blocked");
+  assert.match(stale.details.summary, /patch/i);
+  assert.equal((await a.call("dispatch", request)).details.status, "done");
+  assert.equal((await a.call("conclude", done)).details.status, "done");
+});
+
+test("empty staged input never falls back to working files and an unreviewed commit cannot inherit a staged review", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  await a.enter();
+  await a.call("delivery", local);
+  writeFileSync(join(r.cwd, "file"), "unstaged");
+  const request = { ...review, patch: "staged" };
+  assert.equal((await a.call("dispatch", request)).details.status, "blocked");
+  assert.equal(r.prompts.length, 0);
+  r.git("add", "file");
+  assert.equal((await a.call("dispatch", request)).details.status, "done");
+  r.commit("different");
+  assert.match(
+    (await a.call("conclude", done)).details.summary,
+    /differs from reviewed staged patch/,
+  );
+});
+
+test("a changed index during review cannot be reported as current patch evidence", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  await a.enter();
+  await a.call("delivery", local);
+  writeFileSync(join(r.cwd, "file"), "staged");
+  r.git("add", "file");
+  r.hooks.onReview = () => {
+    writeFileSync(join(r.cwd, "file"), "replaced");
+    r.git("add", "file");
+  };
+  const result = await a.call("dispatch", { ...review, patch: "staged" });
+  assert.equal(result.details.status, "blocked");
+  assert.match(result.details.summary, /changed/i);
+});
+
+test("delivery previews the selected handoff ahead of backlog and diagnoses the wrong checkout", async (t) => {
+  const r = repo(t),
+    a = r.session();
+  const source = r.commit("fixed"),
+    result = r.commit("merged");
+  r.git("switch", "-q", "--detach", r.base);
+  const row = {
+    ...r.pr(source),
+    state: "merged",
+    before: r.base,
+    result,
+    checked: result,
+  };
+  r.facts([
+    ...Array.from({ length: 15 }, (_, n) => ({
+      ...row,
+      opened: 0,
+      id: `other-${n}`,
+    })),
+    row,
+  ]);
+  await a.enter();
+  const select = await a.call("delivery", merge);
+  const failure = await a.call("conclude", done);
+  assert.equal(failure.details.status, "blocked");
+  for (const report of [select, failure]) {
+    const text = report.content[0].text;
+    for (const fact of [r.cwd, r.base, source, "main", result])
+      assert.ok(text.includes(fact), fact);
+    assert.match(text, /checked/i);
+  }
+  assert.match(failure.details.summary, /check out/i);
+  assert.equal(r.prompts.length, 0);
+});
+
+test("no new local commit identifies checkout and baseline before running costly checks", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  r.config("touch ../ran");
+  r.git("add", ".");
+  const base = r.commit("base");
+  await a.enter();
+  await a.call("delivery", local);
+  const result = await a.call("conclude", done);
+  assert.notEqual(result.details.status, "done");
+  assert.match(result.details.summary, /No new commit/);
+  assert.ok(
+    result.details.summary.includes(r.cwd) &&
+      result.details.summary.includes(base),
+  );
+  assert.equal(existsSync(join(r.dir, "ran")), false);
+});
+
+test("an unborn checkout reports the missing first commit without running checks", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  r.git("switch", "-q", "--orphan", "empty");
+  mkdirSync(join(r.cwd, ".pi"), { recursive: true });
+  r.config("touch ../ran");
+  await a.enter();
+  await a.call("delivery", local);
+  const result = await a.call("conclude", done);
+  assert.match(result.details.summary, /No new commit.*unborn/);
+  assert.equal(existsSync(join(r.dir, "ran")), false);
+  r.commit("first");
+  assert.equal((await a.call("conclude", done)).details.status, "done");
+});
+
+test("unrelated local history is diagnosed before running the project suite", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  r.config("touch ../ran");
+  const base = r.commit("base");
+  await a.enter();
+  await a.call("delivery", local);
+  r.git("switch", "-q", "--detach", r.base);
+  r.config("touch ../ran");
+  const head = r.commit("unrelated");
+  const result = await a.call("conclude", done);
+  assert.notEqual(result.details.status, "done");
+  for (const fact of [r.cwd, base, head])
+    assert.ok(result.details.summary.includes(fact), fact);
+  assert.equal(existsSync(join(r.dir, "ran")), false);
+});
 
 test("an existing named project check is never inferred to be a read-only observer", async (t) => {
   const r = repo(t, false),
@@ -425,6 +619,47 @@ for (const change of ["policy", "field order", "checkout", "selection"])
     }
   });
 
+for (const fresh of [false, true])
+  test(`rebase preserves the actual staged review input (fresh review: ${fresh})`, async (t) => {
+    const r = repo(t),
+      a = r.session();
+    r.git("switch", "-qc", "stack");
+    r.commit("first");
+    const old = r.commit("dependency");
+    await a.enter();
+    await a.call("delivery", merge);
+    const parent = r.commit("intermediate");
+    const stage = async () => {
+      writeFileSync(join(r.cwd, "file"), "dependent");
+      r.git("add", "file");
+      const outcome = await a.call("dispatch", { ...review, patch: "staged" });
+      assert.equal(outcome.details.status, "done", outcome.details.summary);
+      return r.commit("dependent");
+    };
+    const source = await stage();
+    r.facts([{ ...r.pr(source), base: old }]);
+    await a.call("delivery", { id: local.id, checkpoint: true });
+    r.git("switch", "-q", "main");
+    const base = r.commit("dependency");
+    const head = fresh ? await stage() : r.commit("dependent");
+    r.facts([{ ...r.pr(head), base }]);
+    const result = await a.call("delivery", {
+      id: local.id,
+      checkpoint: true,
+      reconcileBase: base,
+    });
+    assert.equal(result.details.status, "done", result.details.summary);
+    assert.ok(
+      result.details.summary.includes(
+        `staged patch tree ${r.git("rev-parse", "HEAD^{tree}")} at ${fresh ? base : parent}`,
+      ),
+    );
+    r.facts([
+      { ...r.pr(head), base, state: "merged", before: base, result: head },
+    ]);
+    assert.equal((await a.call("conclude", done)).details.status, "done");
+  });
+
 test("a stacked change can explicitly reconcile a reviewed rebase after its dependency squashes", async (t) => {
   const r = repo(t);
   r.git("switch", "-qc", "stack");
@@ -491,6 +726,8 @@ test("the resumed manager sees seven approved PRs, recovers the oldest, and refr
     "done",
   );
   assert.equal((await a.call("delivery", merge)).details.status, "done");
+  const reviewed = await a.call("dispatch", { ...review, patch: "head" });
+  assert.equal(reviewed.details.status, "done", reviewed.details.summary);
   assert.notEqual(
     (await a.call("conclude", done)).details.status,
     "done",
@@ -515,6 +752,12 @@ test("the resumed manager sees seven approved PRs, recovers the oldest, and refr
   await b.enter();
   assert.match(await b.resume(), /needs branch update/);
   await b.call("delivery", { id: "export" });
+  const replacement = await b.call("dispatch", { ...review, patch: "head" });
+  assert.notEqual(
+    replacement.details.status,
+    "done",
+    "review of result must not replace source evidence",
+  );
   const finish = await b.call("conclude", done);
   assert.equal(finish.details.status, "done", finish.details.summary);
   assert.ok(
