@@ -13,6 +13,6 @@ If neither, defer it. Prefer the smallest reversible experiment. The transferabl
 
 A developer can work in pi without tracking a scripted workflow, clarify consequential choices, delegate bounded work and inspect the reasons and evidence behind the result. Measure time, interruptions, retries and cost **to verified useful work**, including the cost of maintaining guidance. Check for overreach and missed failures alongside efficiency. Fewer questions alone could mean worse judgment.
 
-Peanut is not a general runtime, multi-user authority service, enterprise memory platform, policy language or autonomous self-modification system. Do not copy company or client material into this personal repository. Private development doesn't establish ownership, authorize sensitive inference or settle future licensing. No publication until separately decided.
+Peanut is not a general runtime, multi-user authority service, enterprise memory platform, policy language or autonomous self-modification system. Do not copy company or client material into this personal repository. Peanut is public and MIT licensed. Distribute reviewed [npm releases](docs/releases.md) independently of local experiments. Public visibility doesn't establish rights to third-party work or authorize sharing sensitive material.
 
 See [current constraints](ARCHITECTURE.md), [work ahead](ROADMAP.md) and [the original plan](docs/plan.md) for history, not today's specification.

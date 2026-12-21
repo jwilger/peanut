@@ -7,6 +7,7 @@ For the current rules see [ARCHITECTURE.md](../../ARCHITECTURE.md). The [first a
 - [3. Allocate and verify authority per decision](0003-decision-authority.md)
 - [4. Keep setup discussion in pi and authorize one file at a time](0004-conversational-setup.md)
 - [5. Remember delivery obligations, not a schedule](0005-finish-first.md)
+- [6. Resume public releases without coupling local use to npm](0006-public-releases.md)
 
 ## Writing new records
 

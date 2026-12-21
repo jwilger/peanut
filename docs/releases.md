@@ -1,10 +1,9 @@
-# Private development and recovery
+# Development, releases and recovery
 
-Publication is suspended. Do not run a release, restore a trusted publisher,
-or use `npm publish`. The MIT notices and previously published packages remain.
-The former release process is historical (see `v0.4.0:docs/releases.md` in Git).
-A decision to resume distribution requires a separate review of ownership,
-licensing, confidentiality, package contents and release controls.
+Peanut is public and MIT licensed. Install the published extension with
+`pi install npm:pi-peanut` or use a separate verified snapshot for local trials.
+[ADR 6](adr/0006-public-releases.md) restores npm distribution without making
+it part of the local development loop.
 
 ## Verify before installing
 
@@ -31,12 +30,45 @@ artifact, not a release. Don't rely on the version to distinguish experimental
 revisions. Record the Git commit. Use `--no-link` for other targets to avoid
 replacing `result`.
 
-The CI definition here checks pull requests and main pushes on x86-64 Linux
-with read-only permissions. Other platforms need native checks. The previous
-Release workflow was disabled on GitHub; until an authorized push brings the
-standalone CI definition to main, only the old PR check is active there.
-Verify live GitHub workflow states and npm trusted publishers separately.
-A private repository is not a publishing control.
+## Publish pi-peanut
+
+CI runs read-only on PRs and main on x86-64 Linux. Other platforms need native
+checks. On main, `release.yml` also calls that same check before Release Please
+creates or updates a release PR from Conventional Commits. Enable both workflows
+and allow GitHub Actions to create PRs. Protect workflow changes, main and `v*`
+tags. The bot uses the built-in GitHub token; only the publishing job requests
+`id-token: write`. Never store npm tokens in Actions.
+
+**Before merging a release PR**, confirm the owner's authorization and review
+rights, disclosure, dependencies, vendor notices and the archive. Check the
+changelog, manifest, package version and npm lock together. Verify the PR run
+belongs to the reviewed head and current base. GitHub checks the proposed merge;
+also run `nix flake check` in a clean checkout of the exact PR head before
+merging. If GitHub suppresses bot PR checks, a maintainer can close and reopen
+the PR to trigger them. Don't bypass required checks.
+
+Check [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) in
+package settings or with `nix shell .#node -c npm trust list pi-peanut` using a
+maintainer login. Expect GitHub `jwilger/peanut`, workflow `release.yml`, no
+environment, direct publish allowed. If absent, an authorized owner can add it:
+
+```sh
+nix shell .#node -c npm trust github pi-peanut --repo jwilger/peanut --file release.yml --allow-publish
+```
+
+Merging the release PR can create a GitHub release and **publish to npm**.
+The workflow checks the exact commit, latest release tag and version, then
+verifies its own Nix archive and publishes with OIDC and provenance. Verify
+both main runs, `npm view pi-peanut@X.Y.Z dist --json`, and the published bytes
+and provenance against the tag and checked revision. See the [project observer](delivery.md#this-repositorys-observer).
+
+If the release was created but publication failed, inspect GitHub and npm
+before retrying. Fix the cause and prefer `gh run rerun RUN_ID --failed` on
+the original push. For a missed upload, `gh workflow run release.yml --ref vX.Y.Z`
+rechecks the latest released tag without creating a new release. A successful
+tag retry does not clear a failed main run: rerun that job or escalate.
+An existing npm version skips upload;
+that alone doesn't verify the artifact. Never move a tag or replace a version.
 
 ## Keep the editing checkout separate
 
