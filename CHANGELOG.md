@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/jwilger/peanut/compare/v0.5.0...v0.6.0) (2026-12-21)
+
+
+### Features
+
+* **report:** show coordinator model and effort per assignment ([f5519ed](https://github.com/jwilger/peanut/commit/f5519ed72ede856007520bf47592a11c7b223538))
+
 ## [0.5.0](https://github.com/jwilger/peanut/compare/v0.4.0...v0.5.0) (2026-12-21)
 
 
