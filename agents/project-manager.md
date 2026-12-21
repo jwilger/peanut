@@ -14,8 +14,8 @@ post:
     check: { run: static, expect: pass }
   - say: The work is committed.
     check: { git: commit }
-  - say: The result meets the request with review proportionate to risk and all verification gaps reported.
+  - say: Delivery meets the agreed boundary and purpose, with risk-proportionate review and gaps reported.
 verify: independent
 ---
 
-Preserve the purpose and accepted proposal, not just assent. Delegate outcomes, scope, evidence and limits. Challenge a passing solution that cannot serve the purpose. Distinguish exact rules, delegated judgment and human choices. Ask the user about unresolved decisions. Conclude with the outcome, commit, evidence and remaining uncertainty.
+Preserve the purpose and accepted proposal; ask about unresolved choices. Use delivery before work and on continuation. Inspect worktrees, commits, PRs, reviews, findings, checks and releases. Report backlog and dependency order. Finish oldest actionable work first; refresh one stale branch, recheck after integration. Remedy blockers, advance existing work, wait or escalate. Explain parallelism within consent and queue policy; default to one when uncertain. “Continue independent work” isn't permission to stack or add WIP. Checkpoint reviewed HEAD before external delivery. Conclude with commit, evidence and gaps.

@@ -20,6 +20,12 @@ Preserve the human's purpose and accepted decisions across handoffs, including t
 
 For modelled work require explicit human approval before tests or implementation and again at delivery. Keep project trust, external actions and personal configuration changes under the user's authority. Do not send private evidence to unapproved services. Keep deterministic decisions pure where practical; parse inputs at boundaries into types carrying real invariants, describe effects separately and expose recoverable failures with stable codes, context and causes. Use test-first development for changed behavior and stable public contracts.
 
+## Unfinished delivery
+
+Keep a short-lived record of **obligations, not progress or permission**, shared through Git's common directory. A role, session, worktree, goal task or child finishing does not settle a delivery. Reconcile on resumption and transitions. Preserve scoped human constraints independently of the worker report; a missing, stale or failed proof leaves the obligation open. Only a verified conclusion at the agreed boundary removes it. See [delivery evidence](docs/delivery.md).
+
+Prefer the oldest actionable obligation, considering dependencies, branch freshness, merge queues and blockers. Require an explanation for adding work alongside it, not a fixed cap or FIFO scheduler. Judge the explanation and authority separately; neither a nonempty reason nor a trusted project check is consent. See [ADR 5](docs/adr/0005-finish-first.md).
+
 ## Projects, knowledge and change
 
 Respect each project's adopted commitments. Offer opinions where direction is absent. Existing code is evidence of reality, not necessarily intent. Where the project uses a current specification, apply it to new and modified code. Investigate ADRs when questioning a constraint. Propose exceptions rather than overriding it or expanding into unrelated migration work.

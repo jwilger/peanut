@@ -152,6 +152,7 @@ test("interactive handoffs require the agreement, not bare assent or the worker 
     decision: proposal,
     limits: "No policy writes; budget unresolved",
   };
+  await call("delivery", { id: "choice", scope: "local", ...agreement });
   await call("dispatch", { ...task, ...agreement });
   await call("conclude", { summary: "all checks pass", ...agreement });
   assert.equal(briefs.length, 2);
@@ -246,6 +247,13 @@ function completionFixture(
   git("commit", "-qm", "Initial fixture");
   const settle = async (preview = false) => {
     await f.role.handler("project-manager", f.ctx);
+    await f.call("delivery", {
+      id: "billing",
+      scope: "local",
+      purpose: completion.purpose,
+      decision: completion.decision,
+      limits: completion.limits,
+    });
     writeFileSync(
       join(cwd, "billing.js"),
       billing("!invoice.disputed", preview),
@@ -363,7 +371,7 @@ test("dispatch reports whether work remains after a child exits without finish",
     ["byte-limit", /Whether files changed since dispatch is unknown/],
   ] as const) {
     await t.test(scenario, async (t) => {
-      const { ctx, call } = fixture(t, run);
+      const { ctx, call, role } = fixture(t, run);
       if (
         scenario === "invalid-filename" ||
         scenario === "invalid-ignored-filename"
@@ -445,7 +453,9 @@ test("dispatch reports whether work remains after a child exits without finish",
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 fs.appendFileSync('.git/worker-calls', 'worker\\n');
-assert.match(fs.readFileSync(0, 'utf8'), /name: implementer/);
+const prompt = fs.readFileSync(0, 'utf8');
+assert.match(prompt, /name: implementer/);
+assert.match(prompt, /fixture-increment/);
 ${edited ? "fs.writeFileSync('partial.txt', 'worker edit\\n');" : ""}
 ${scenario === "line-endings" ? "fs.writeFileSync('partial.txt', 'original bytes\\r\\n');" : ""}
 ${scenario === "revealed-edit" ? "require('node:child_process').execFileSync('git', ['update-index', '--no-assume-unchanged', 'partial.txt']);" : ""}
@@ -461,7 +471,18 @@ ${scenario === "byte-limit" ? "fs.closeSync(fs.openSync('large.txt', 'w')); fs.t
 `,
         { mode: 0o700 },
       );
+      await role.handler("project-manager", ctx);
+      await call("delivery", {
+        id: "fixture-increment",
+        scope: "local",
+        purpose: "Fix fixture behavior",
+        decision: "Repair the partial file",
+        limits: "Local only",
+      });
       const result = await call("dispatch", {
+        purpose: "Fix fixture behavior",
+        decision: "Repair the partial file",
+        limits: "Local only",
         role: "implementer",
         objective: "Fix fixture behavior",
         boundary: "partial.txt only",

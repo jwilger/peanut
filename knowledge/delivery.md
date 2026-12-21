@@ -1,7 +1,7 @@
 # Commits and delivery
 
-Commit only coherent, checked work in scope. Preserve hooks and signing. Use a Conventional Commit subject, a nonempty body explaining why and no AI attribution or co-author trailers. History should explain decisions, not repeat the diff.
+Commit coherent checked work only: Conventional Commit subject, rationale body, no AI attribution or co-author trailers. Preserve hooks, signing and unrelated work.
 
-Stay local unless the user explicitly authorizes the external action and target. Project policy constrains delivery but cannot grant consent. Amend, force-push and draft status each need specific permission. Never discard unrelated work to obtain a clean tree.
+Stay local absent explicit user consent per external action and target; policy only constrains it. Amend, force-push and draft each need specific consent. Read back uncertain effects before retry. Verify required CI on exact pushed and integrated SHAs; pending isn't success. Failed CI holds unrelated work.
 
-Read back remote state before retrying an uncertain action to avoid duplicate effects. CI must succeed on the exact pushed SHA; a branch name can move. Pending is not success. Failed CI holds unrelated work until resolved.
+Finish at verified commit, explicit PR handoff, integration or accepted publication as agreed. A blocked release needn't freeze integration: preserve the verified revision per policy.

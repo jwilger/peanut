@@ -104,6 +104,8 @@ pi can only switch on its own when Peanut's `switch_role` and `conclude` tools
 are available. A `--tools` list that omits them leaves `/role` as the only way
 to adopt a contract.
 
+The project-manager uses `delivery` to reconcile and select unfinished work. Include it in SDK and CLI tool allowlists. It remembers open obligations across linked worktrees and restarts, prioritizes finishing over starting, and requires a reason for adding parallel work. Local delivery needs only Git and the usual project checks. External delivery needs a trusted read-only `deliveryObserver` command and your separate authorization. See [delivery, recovery and the observer contract](docs/delivery.md).
+
 For a small, already-approved repair you can handle in one session, start with
 plain pi (`/role off`). Peanut's `/peanut report start` and
 `/peanut report end` still measure the assignment. State the same tests, evidence,
@@ -135,8 +137,9 @@ perspective. A mode switch isn't approval to proceed. See the
   tools, check the active list with the role off and reload the intended
   extensions. Peanut does not control compaction; for bili 0.1.219, manual
   `/compact` is outside its automatic cancellation hook.
-- Even without a selected role you can ask pi to use `dispatch` with a role,
-  objective, boundary and expected result. Available workers: `test-writer`,
+- You can ask pi to use `dispatch` with a role, objective, boundary and expected
+  result. Under coordination, writing roles need a selected delivery; investigation
+  and review need no such selection. Available workers: `test-writer`,
   `implementer`, `reviewer`, `investigator`, `deliverer`. The `verifier` runs
   automatically in a separate read-only process. Don't ask read-only agents
   to run shell commands; include relevant command evidence in the brief.

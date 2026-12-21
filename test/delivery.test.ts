@@ -1,0 +1,778 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import {
+  createAssistantMessageEventStream,
+  type AssistantMessage,
+} from "@earendil-works/pi-ai";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  type ExtensionAPI,
+  type ExtensionCommandContext,
+} from "@earendil-works/pi-coding-agent";
+import { register } from "../index.ts";
+import { run } from "../src/session.ts";
+
+const agreement = {
+  purpose: "Fix export",
+  decision: "Deliver the reviewed correction",
+  limits: "Only this assignment and authorized targets",
+};
+const done = { ...agreement, summary: "Verified correction" };
+const local = { id: "export", ...agreement, scope: "local" };
+const merge = { ...local, scope: "merge", target: "main" };
+
+function repo(t: TestContext, remote = true) {
+  const dir = mkdtempSync(join(tmpdir(), "peanut-flow-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, "project");
+  mkdirSync(cwd);
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  git("init", "-qb", "main");
+  mkdirSync(join(cwd, ".pi"));
+  writeFileSync(
+    join(dir, "observe.cjs"),
+    `
+    const fs = require('node:fs');
+    if (fs.existsSync('../pause')) {
+      fs.renameSync('../pause','../observing');
+      while (fs.existsSync('../observing')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+    }
+    process.stdout.write(JSON.stringify(require('./facts.json')));
+  `,
+  );
+  const config = (test = "true") =>
+    writeFileSync(
+      join(cwd, ".pi", "peanut.json"),
+      JSON.stringify({
+        checks: {
+          test,
+          static: "true",
+        },
+        deliveryObserver: remote ? "node ../observe.cjs" : undefined,
+      }),
+    );
+  config();
+  const commit = (value: string) => {
+    writeFileSync(join(cwd, "file"), value);
+    git("add", ".");
+    git("commit", "-qm", "Same message");
+    return git("rev-parse", "HEAD");
+  };
+  const base = commit("initial");
+  const facts = (
+    items: object[],
+    policy = "current branches required",
+    complete = true,
+  ) =>
+    writeFileSync(
+      join(dir, "facts.json"),
+      JSON.stringify({ complete, policy, items }),
+    );
+  facts([]);
+  const pr = (source: string) => ({
+    id: "export",
+    owner: "assignment",
+    opened: 1,
+    base,
+    source,
+    target: "main",
+    state: "open",
+    status: "approved, mergeable",
+    checked: source,
+  });
+  const prompts: string[] = [];
+  const hooks = { onReview: () => {} };
+  function session(root = cwd) {
+    const model = {
+      provider: "fixture",
+      id: "model",
+      contextWindow: 64000,
+      maxTokens: 8192,
+      reasoning: true,
+    };
+    const ctx = {
+      cwd: root,
+      model,
+      isProjectTrusted: () => true,
+      isIdle: () => true,
+      hasUI: true,
+      modelRegistry: { getAvailable: () => [model] },
+      ui: { setStatus() {}, notify() {} },
+    } as unknown as ExtensionCommandContext;
+    type Handler = (event: unknown, ctx: ExtensionCommandContext) => unknown;
+    type Tool = (
+      id: string,
+      input: object,
+      signal: undefined,
+      update: undefined,
+      ctx: ExtensionCommandContext,
+    ) => Promise<{
+      details: { status: string; summary: string };
+      content: { text: string }[];
+    }>;
+    const events = new Map<string, Handler>(),
+      tools = new Map<string, Tool>();
+    register(
+      {
+        on: (name: string, h: Handler) => events.set(name, h),
+        registerTool: ({ name, execute }: { name: string; execute: Tool }) =>
+          tools.set(name, execute),
+        registerCommand() {},
+        getActiveTools: () => [],
+        setActiveTools() {},
+        setModel: async () => true,
+        setThinkingLevel() {},
+      } as unknown as ExtensionAPI,
+      dir,
+      (ctx, s, role, verifier, brief, signal, interactive, _spawn, measure) =>
+        run(
+          ctx,
+          s,
+          role,
+          verifier,
+          brief,
+          signal,
+          interactive,
+          async ({ prompt }) => {
+            prompts.push(prompt);
+            hooks.onReview();
+            return {
+              status: "done",
+              summary: prompt.includes("Judge only these conditions")
+                ? "1 PASS fixture:1 verified\n2 PASS fixture:1 reviewed"
+                : "reviewed",
+              tokens: 1,
+              cost: 1,
+            };
+          },
+          measure,
+        ),
+    );
+    const call = (name: string, input: object = {}) =>
+      tools.get(name)!("id", input, undefined, undefined, ctx);
+    const resume = async () => {
+      const event = {
+        messages: [
+          {
+            role: "user",
+            content: "Continue independent safe work",
+            timestamp: 1,
+          },
+        ],
+      };
+      return JSON.stringify(
+        (await events.get("context")?.(event, ctx)) ?? event,
+      );
+    };
+    const enter = () =>
+      call("switch_role", { role: "project-manager", reason: "Deliver" });
+    const edit = () =>
+      events.get("tool_call")!({ toolName: "edit", input: {} }, ctx);
+    return { call, enter, edit, resume };
+  }
+  return {
+    dir,
+    cwd,
+    base,
+    config,
+    git,
+    commit,
+    facts,
+    pr,
+    session,
+    prompts,
+    hooks,
+  };
+}
+
+test("an existing named project check is never inferred to be a read-only observer", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  writeFileSync(
+    join(r.cwd, ".pi", "peanut.json"),
+    JSON.stringify({ checks: { delivery: "touch ../ran" } }),
+  );
+  await a.enter();
+  await a.resume();
+  await a.call("delivery");
+  assert.equal(existsSync(join(r.dir, "ran")), false);
+});
+
+test("a failed conclusion survives a role switch, fresh continuation and linked worktree; retry uses the original baseline", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  await a.enter();
+  assert.ok(await a.edit(), "select the work before changing it");
+  await a.call("delivery", local);
+  assert.equal(await a.edit(), undefined);
+  r.config("false");
+  const changed = r.commit("fixed");
+  assert.equal((await a.call("conclude", done)).details.status, "failed");
+  await a.call("switch_role", { role: "coordinator", reason: "Discuss" });
+  assert.match(await a.resume(), /export/);
+  const other = join(r.dir, "other");
+  r.git("worktree", "add", "-q", "--detach", other, changed);
+  const b = r.session(other);
+  assert.match(await b.resume(), /failed/i);
+  assert.match(await b.resume(), /Only this assignment and authorized targets/);
+  await b.enter();
+  assert.notEqual(
+    (await b.call("delivery", { ...local, id: "next" })).details.status,
+    "done",
+  );
+  assert.notEqual(
+    (
+      await b.call("dispatch", {
+        role: "implementer",
+        objective: "another feature",
+        boundary: "repo",
+        result: "code",
+        ...agreement,
+      })
+    ).details.status,
+    "done",
+  );
+  assert.equal(r.prompts.length, 0);
+  r.config();
+  await a.enter();
+  await a.call("delivery", { id: "export" });
+  assert.notEqual(
+    (await a.call("conclude", done)).details.status,
+    "done",
+    "dirty test config is not the delivered revision",
+  );
+  r.commit("fixed");
+  const result = await a.call("conclude", done);
+  assert.equal(result.details.status, "done", result.details.summary);
+  assert.doesNotMatch(await b.resume(), /Fix export/);
+});
+
+test("a revision switch during independent verification cannot retire a local obligation", async (t) => {
+  const r = repo(t, false),
+    a = r.session();
+  await a.enter();
+  await a.call("delivery", local);
+  r.commit("fixed");
+  r.hooks.onReview = () => {
+    r.commit("different");
+  };
+  assert.notEqual((await a.call("conclude", done)).details.status, "done");
+  assert.match(await a.resume(), /Fix export/);
+});
+
+test("an incomplete refresh revokes stale edit access without retiring the obligation", async (t) => {
+  const r = repo(t),
+    a = r.session(),
+    pr = r.pr(r.commit("fixed"));
+  r.facts([pr]);
+  await a.enter();
+  await a.call("delivery", merge);
+  assert.equal(await a.edit(), undefined);
+  r.facts([], "unknown", false);
+  assert.match(await a.resume(), /unavailable.*export/);
+  assert.ok(await a.edit());
+  r.facts([pr]);
+  await a.call("delivery", { id: "export" });
+  r.facts([]);
+  await a.resume();
+  assert.ok(await a.edit(), "disappeared PR needs reconciliation");
+  assert.match(await a.resume(), /Only this assignment/);
+});
+
+test("lost ownership invalidates selection and stops a delegated writer", async (t) => {
+  const r = repo(t),
+    a = r.session(),
+    pr = r.pr(r.commit("fixed"));
+  r.facts([pr]);
+  await a.enter();
+  await a.call("delivery", merge);
+  r.facts([{ ...pr, owner: "other" }]);
+  const attempt = () =>
+    a.call("dispatch", {
+      ...agreement,
+      role: "deliverer",
+      objective: "deliver",
+      boundary: "export",
+      result: "commit",
+    });
+  await attempt();
+  assert.equal(r.prompts.length, 0);
+  assert.notEqual(
+    (await a.call("delivery", { id: "export" })).details.status,
+    "done",
+  );
+  assert.ok(await a.edit());
+  await attempt();
+  assert.equal(r.prompts.length, 0);
+});
+
+for (const change of ["other", "unavailable"])
+  test(`manual refresh revokes selection when ownership is ${change}`, async (t) => {
+    const r = repo(t),
+      a = r.session(),
+      pr = r.pr(r.commit("fixed"));
+    r.facts([pr]);
+    await a.enter();
+    await a.call("delivery", merge);
+    r.facts([{ ...pr, owner: "other" }], "policy", change !== "unavailable");
+    await a.call("delivery");
+    assert.ok(await a.edit());
+  });
+
+test("a PR first seen on continuation cannot disappear on restart", async (t) => {
+  const r = repo(t),
+    a = r.session();
+  await a.enter();
+  await a.call("delivery", merge);
+  const source = r.commit("fixed");
+  await a.call("delivery", { id: "export", checkpoint: true });
+  r.facts([r.pr(source)]);
+  assert.match(await a.resume(), /approved/);
+  r.facts([]);
+  const b = r.session();
+  await b.enter();
+  assert.notEqual(
+    (await b.call("delivery", { id: "export" })).details.status,
+    "done",
+  );
+});
+
+for (const change of ["policy", "field order", "checkout", "selection"])
+  test(`observer race: ${change} during verification or dispatch`, async (t) => {
+    const r = repo(t),
+      a = r.session(),
+      source = r.commit("fixed"),
+      pr = r.pr(source);
+    r.facts([pr]);
+    await a.enter();
+    await a.call("delivery", { ...merge, scope: "pr" });
+    const pause = () => writeFileSync(join(r.dir, "pause"), "");
+    if (change === "selection") pause();
+    r.hooks.onReview = () => {
+      if (change === "checkout") pause();
+      if (change === "field order")
+        r.facts([Object.fromEntries(Object.entries(pr).reverse())]);
+      if (change === "policy") r.facts([pr], "additional signoff required");
+    };
+    const result =
+      change === "selection"
+        ? a.call("dispatch", {
+            ...agreement,
+            role: "deliverer",
+            objective: "deliver",
+            boundary: "local",
+            result: "commit",
+          })
+        : a.call("conclude", done);
+    if (change === "selection" || change === "checkout") {
+      const marker = join(r.dir, "observing");
+      try {
+        await t.waitFor(() => assert.ok(existsSync(marker)), {
+          timeout: 10000,
+        });
+        if (change === "checkout") r.git("switch", "-q", "--detach", r.base);
+        else {
+          const other = join(r.dir, "other");
+          r.git("worktree", "add", "-q", "--detach", other, source);
+          const b = r.session(other);
+          await b.enter();
+          assert.equal(
+            (await b.call("delivery", { id: "export" })).details.status,
+            "done",
+          );
+        }
+      } finally {
+        rmSync(marker, { force: true });
+      }
+    }
+    const outcome = await result;
+    if (change === "selection") {
+      assert.equal(outcome.details.status, "refused", outcome.details.summary);
+      assert.equal(r.prompts.length, 0);
+    }
+    if (change === "field order")
+      assert.equal(outcome.details.status, "done", outcome.details.summary);
+    else {
+      assert.notEqual(outcome.details.status, "done");
+      assert.match(await a.resume(), /Fix export/);
+    }
+  });
+
+test("a stacked change can explicitly reconcile a reviewed rebase after its dependency squashes", async (t) => {
+  const r = repo(t);
+  r.git("switch", "-qc", "stack");
+  r.commit("first");
+  const original = r.commit("dependency");
+  const source = r.commit("dependent");
+  const a = r.session();
+  r.facts([{ ...r.pr(source), base: original }]);
+  await a.enter();
+  await a.call("delivery", merge);
+  r.git("switch", "-q", "main");
+  const base = r.commit("dependency");
+  r.git("switch", "-qc", "refreshed");
+  const wrong = r.commit("unrelated");
+  const reconcile = () =>
+    a.call("delivery", { id: "export", checkpoint: true, reconcileBase: base });
+  r.facts([{ ...r.pr(wrong), base }]);
+  assert.notEqual((await reconcile()).details.status, "done");
+  const reviewed = r.commit("dependent");
+  r.facts([{ ...r.pr(reviewed), base }]);
+  assert.equal((await reconcile()).details.status, "done");
+  r.facts([
+    {
+      ...r.pr(reviewed),
+      base,
+      state: "merged",
+      before: base,
+      result: reviewed,
+    },
+  ]);
+  const outcome = await a.call("conclude", done);
+  assert.equal(outcome.details.status, "done", outcome.details.summary);
+  assert.ok(
+    r.prompts.some((p) => p.includes(original) && p.includes(reviewed)),
+  );
+});
+
+test("the resumed manager sees seven approved PRs, recovers the oldest, and refreshes the rest after a squash", async (t) => {
+  const r = repo(t);
+  r.git("switch", "-qc", "source");
+  r.commit("first");
+  const source = r.commit("fixed");
+  const first = r.pr(source);
+  const queue = Array.from({ length: 6 }, (_, i) => ({
+    ...first,
+    id: `next-${i}`,
+    opened: i + 2,
+    status: `approved; depends on ${i ? `next-${i - 1}` : "export"}`,
+  })).reverse();
+  const other = { ...first, owner: "other", id: "human" };
+  r.facts([...queue, other, first]);
+  const a = r.session();
+  await a.enter();
+  const initial = await a.resume();
+  assert.match(initial, /current branches required/);
+  assert.match(initial, /export.*next-0.*next-5/);
+  assert.match(initial, /recover/i);
+  assert.notEqual(
+    (await a.call("delivery", { ...merge, id: "eighth" })).details.status,
+    "done",
+  );
+  assert.notEqual(
+    (await a.call("delivery", { ...merge, id: "human" })).details.status,
+    "done",
+  );
+  assert.equal((await a.call("delivery", merge)).details.status, "done");
+  assert.notEqual(
+    (await a.call("conclude", done)).details.status,
+    "done",
+    "approved isn't integrated",
+  );
+  r.git("switch", "-q", "main");
+  r.git("merge", "-q", "--squash", "source");
+  const result = r.commit("fixed");
+  const merged = {
+    ...first,
+    state: "merged",
+    before: r.base,
+    result,
+    checked: result,
+  };
+  const stale = queue.map((item) => ({
+    ...item,
+    status: "needs branch update",
+  }));
+  r.facts([merged, ...stale]);
+  const b = r.session();
+  await b.enter();
+  assert.match(await b.resume(), /needs branch update/);
+  await b.call("delivery", { id: "export" });
+  const finish = await b.call("conclude", done);
+  assert.equal(finish.details.status, "done", finish.details.summary);
+  assert.ok(
+    r.prompts.some(
+      (p) => p.includes(source) && p.includes(result) && p.includes("+fixed"),
+    ),
+  );
+  assert.match(await b.resume(), /next-0/);
+});
+
+test("a lookalike result, missing facts, wrong target and checks on the PR head cannot certify delivery", async (t) => {
+  const r = repo(t);
+  r.git("switch", "-qc", "source");
+  const source = r.commit("fixed");
+  const first = r.pr(source);
+  r.facts([first]);
+  const a = r.session();
+  await a.enter();
+  await a.call("delivery", merge);
+  r.git("switch", "-q", "main");
+  const result = r.commit("unrelated");
+  const merged = {
+    ...first,
+    state: "merged",
+    result,
+    before: r.base,
+    checked: result,
+  };
+  for (const item of [
+    merged,
+    { ...merged, target: "elsewhere" },
+    { ...merged, checked: source },
+  ]) {
+    r.facts([item]);
+    assert.notEqual((await a.call("conclude", done)).details.status, "done");
+  }
+  r.facts([], "unknown", false);
+  assert.notEqual(
+    (
+      await a.call("delivery", {
+        ...merge,
+        id: "more",
+        alongside: "approved queue",
+      })
+    ).details.status,
+    "done",
+  );
+  assert.match(await a.resume(), /export/);
+  assert.equal(r.prompts.length, 0);
+});
+
+test("parallel work needs a reason, not a FIFO lock; PR-only handoff needs checks on the pinned source", async (t) => {
+  const r = repo(t);
+  const a = r.session();
+  await a.enter();
+  await a.call("delivery", { ...merge, scope: "pr" });
+  const source = r.commit("fixed");
+  await a.call("delivery", { id: "export", checkpoint: true });
+  const pr = r.pr(source);
+  r.facts(
+    [{ ...pr, checked: undefined, status: "CI pending" }],
+    "managed merge queue",
+  );
+  assert.notEqual((await a.call("conclude", done)).details.status, "done");
+  r.facts(
+    [{ ...pr, checked: undefined, status: "awaiting human approval" }],
+    "managed merge queue",
+  );
+  const b = r.session();
+  await b.enter();
+  assert.match(await b.resume(), /awaiting human approval/);
+  assert.equal(
+    (
+      await b.call("delivery", {
+        ...merge,
+        id: "parallel",
+        alongside:
+          "Approval requested; owner authorized this pair in the managed queue",
+      })
+    ).details.status,
+    "done",
+  );
+  r.facts([pr]);
+  const result = await a.call("conclude", done);
+  assert.equal(result.details.status, "done", result.details.summary);
+  assert.match(await a.resume(), /parallel/);
+});
+
+test("real Pi: a compacted autonomous continuation sees refreshed facts and cannot silently start an eighth increment", async (t) => {
+  const r = repo(t),
+    source = r.commit("fixed");
+  const queue = Array.from({ length: 7 }, (_, i) => ({
+    ...r.pr(source),
+    id: `change-${i}`,
+    opened: i,
+    status: "CI pending",
+  }));
+  r.facts(queue);
+  const settingsManager = SettingsManager.inMemory(
+    {},
+    { projectTrusted: true },
+  );
+  const modelRuntime = await ModelRuntime.create({
+    modelsPath: null,
+    credentials: {
+      read: async (name) =>
+        name === "openai" ? { type: "api_key", key: "unused" } : undefined,
+      list: async () => [{ providerId: "openai", type: "api_key" }],
+      modify: async () => {
+        throw Error("unexpected");
+      },
+      delete: async () => {
+        throw Error("unexpected");
+      },
+    },
+  });
+  const model = modelRuntime
+    .getAvailableSnapshot()
+    .find((m) => m.provider === "openai" && m.contextWindow >= 64000);
+  assert.ok(model);
+  let continued = false;
+  const resourceLoader = new DefaultResourceLoader({
+    cwd: r.cwd,
+    agentDir: r.dir,
+    settingsManager,
+    noExtensions: true,
+    noSkills: true,
+    noThemes: true,
+    noPromptTemplates: true,
+    noContextFiles: true,
+    disabledBuiltinExtensions: ["mcp"],
+    extensionFactories: [
+      (pi) => {
+        register(pi, r.dir);
+        pi.on("agent_before_settle", () => {
+          if (continued) return;
+          continued = true;
+          r.facts(
+            queue.map((pr, i) =>
+              i ? pr : { ...pr, status: "freshly approved" },
+            ),
+          );
+          return {
+            continue: true,
+            entries: [
+              {
+                type: "compaction",
+                summary: "Work in progress",
+                firstKeptEntryId: null,
+              },
+              {
+                type: "custom_message",
+                customType: "checkpoint",
+                display: false,
+                content: "Continue independent safe work",
+              },
+            ],
+          };
+        });
+      },
+    ],
+  });
+  await resourceLoader.reload();
+  const { session } = await createAgentSession({
+    cwd: r.cwd,
+    agentDir: r.dir,
+    modelRuntime,
+    model,
+    settingsManager,
+    resourceLoader,
+    sessionManager: SessionManager.inMemory(r.cwd),
+    tools: ["delivery", "conclude", "dispatch"],
+  });
+  t.after(() => session.dispose());
+  const requests: string[] = [];
+  session.agent.streamFunction = (m, context) => {
+    requests.push(JSON.stringify(context.messages));
+    const attempt = requests.length === 2;
+    const message: AssistantMessage = {
+      role: "assistant",
+      api: m.api,
+      provider: m.provider,
+      model: m.id,
+      timestamp: Date.now(),
+      content: attempt
+        ? [
+            {
+              type: "toolCall",
+              id: "try-new",
+              name: "delivery",
+              arguments: { ...merge, id: "eighth" },
+            },
+          ]
+        : [{ type: "text", text: "Pause" }],
+      stopReason: attempt ? "toolUse" : "stop",
+      usage: {
+        input: 1,
+        output: 1,
+        totalTokens: 2,
+        cacheRead: 0,
+        cacheWrite: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    };
+    const stream = createAssistantMessageEventStream();
+    stream.push({ type: "start", partial: message });
+    stream.push({
+      type: "done",
+      reason: attempt ? "toolUse" : "stop",
+      message,
+    });
+    stream.end();
+    return stream;
+  };
+  await session.bindExtensions({});
+  await session.prompt("/role project-manager");
+  await session.prompt("Resume delivery");
+  await session.waitForIdle();
+  assert.match(requests[0], /CI pending/);
+  assert.match(requests[1], /freshly approved/);
+  assert.match(requests[1], /change-6/);
+  assert.match(requests[2], /Unfinished work/);
+  assert.match(requests[1], /oldest actionable/i);
+  assert.match(requests[1], /wait|escalate/i);
+  assert.match(requests[1], /release.*freeze/i);
+});
+
+test("a release waits for acceptance of the requested publication, not an integration freeze", async (t) => {
+  const r = repo(t);
+  const source = r.commit("fixed");
+  const record = {
+    ...r.pr(source),
+    state: "merged",
+    before: r.base,
+    result: source,
+    status: "missing credentials",
+  };
+  r.facts([record]);
+  const a = r.session();
+  await a.enter();
+  await a.call("delivery", { ...merge, scope: "release", publication: "v1" });
+  assert.notEqual((await a.call("conclude", done)).details.status, "done");
+  assert.match(await a.resume(), /missing credentials/);
+  assert.notEqual(
+    (await a.call("delivery", { ...local, id: "more" })).details.status,
+    "done",
+  );
+  await a.call("delivery", { id: "export" });
+  r.facts([{ ...record, publication: "v2", accepted: source }]);
+  assert.notEqual((await a.call("conclude", done)).details.status, "done");
+  r.facts([
+    {
+      ...record,
+      publication: "v1",
+      accepted: source,
+      status: "published and accepted",
+    },
+  ]);
+  const outcome = await a.call("conclude", done);
+  assert.equal(outcome.details.status, "done", outcome.details.summary);
+});

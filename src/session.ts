@@ -20,7 +20,11 @@ import { triage, classifierModel } from "./triage.ts";
 import { Meter, type RecordAttempt } from "./accounting.ts";
 
 type Baseline = Awaited<ReturnType<typeof snapshot>>;
-type Interactive = { base: Baseline; summary: string };
+type Interactive = {
+  base: Baseline;
+  summary: string;
+  integration?: import("./checks.ts").Integration;
+};
 type Launch = (
   role: Role,
   task: string,
@@ -54,7 +58,11 @@ function standards(author: Role, reader: Role) {
     .map(([, text]) => text)
     .join("\n");
 }
-async function reviewMaterial(cwd: string, base: Baseline) {
+async function reviewMaterial(
+  cwd: string,
+  base: Baseline,
+  deliveredFrom?: string,
+) {
   const current = await snapshot(cwd);
   const paths = new Set([...base.files.keys(), ...current.files.keys()]);
   const changedSinceDispatch = [...paths].filter(
@@ -71,7 +79,7 @@ async function reviewMaterial(cwd: string, base: Baseline) {
   const diff = await git(
     "diff",
     "--no-ext-diff",
-    ...(base.head ? [base.head] : []),
+    ...(deliveredFrom ? [deliveredFrom, "HEAD"] : base.head ? [base.head] : []),
   );
   return {
     changedSinceDispatch,
@@ -362,7 +370,13 @@ export async function run(
   const evidence: string[] = [];
   const inspect: Ports["check"] = async (spec) => {
     signal?.throwIfAborted();
-    const result = await check(cwd, base, s.project, spec);
+    const result = await check(
+      cwd,
+      base,
+      s.project,
+      spec,
+      interactive?.integration,
+    );
     const label = `${JSON.stringify(spec)} ${result.ok ? "pass" : "fail"}`;
     row.checks.push(label);
     evidence.push(`${label}: ${result.evidence}`);
@@ -395,7 +409,11 @@ export async function run(
         summary,
         evidence: [...evidence],
         risk,
-        material: await reviewMaterial(cwd, base),
+        material: await reviewMaterial(
+          cwd,
+          base,
+          interactive?.integration?.before,
+        ),
         launch,
         judge,
       });

@@ -15,8 +15,8 @@ post:
   - say: The intended work is committed with a Conventional Commit subject, rationale body and no AI attribution.
   - say: The working tree is clean.
     check: { git: clean }
-  - say: Any external action stayed within authorization and any required CI passed on the exact pushed SHA.
+  - say: External effects stayed authorized. Required checks passed on the exact pushed and any integrated revisions.
 verify: independent
 ---
 
-Deliver the scoped change under project policy. Reuse an existing suitable commit for publication. Report the commit, any confirmed remote effects and CI evidence, and any unresolved state.
+Advance only the assigned increment. Reconcile its branch, PR, reviews, blockers and target before acting. Reuse a suitable commit. Report identities, revisions, confirmed effects, checks and outstanding work. A delegated success does not settle the manager's delivery obligation. If blocked, return the smallest intervention needed, not a substitute feature.

@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { loadRoles, type Role, type Outcome } from "./src/runtime.ts";
 import { snapshot } from "./src/checks.ts";
@@ -27,6 +28,7 @@ import { setupChat } from "./src/setup-chat.ts";
 import { review } from "./src/review.ts";
 import { assignmentAccounting } from "./src/accounting.ts";
 import { registerReload } from "./src/reload.ts";
+import * as delivery from "./src/delivery.ts";
 
 async function personalSetup(
   ctx: ExtensionCommandContext,
@@ -211,6 +213,7 @@ export function register(
         base: Awaited<ReturnType<typeof snapshot>>;
         // True only while nothing has changed since a verified conclude.
         concluded: boolean;
+        focus?: delivery.Pending;
         // Session history stays in pi; only a scoped agreement leaves the session.
       }
     | undefined;
@@ -263,6 +266,15 @@ export function register(
     // Anything that may change the work invalidates an earlier conclusion,
     // including dispatch and tools from other extensions.
     if (!readOnly.has(toolName)) active.concluded = false;
+    if (
+      active.role.name === "project-manager" &&
+      (toolName === "edit" || toolName === "write")
+    ) {
+      return delivery.current(ctx.cwd, active.focus).then(
+        () => undefined,
+        (error) => ({ block: true as const, reason: String(error) }),
+      );
+    }
     if (!managed.has(toolName)) return;
     if (!active.role.tools.includes(toolName))
       return {
@@ -272,6 +284,99 @@ export function register(
             ? `${active.role.name} cannot use ${toolName}. Dispatch the work or ask the user; use switch_role only if the request itself no longer fits this contract.`
             : `${active.role.name} cannot use ${toolName}. Switch roles or use /role off between turns.`,
       };
+  });
+  // Continuations can arrive without before_agent_start. Project the current
+  // obligations into model context, not the transcript or the goal extension.
+  pi.on("context", async ({ messages }, ctx) => {
+    if (
+      chat.guidance() ||
+      !ctx.isProjectTrusted() ||
+      !(active || coordinating(ctx))
+    )
+      return;
+    const manager = active?.role.name === "project-manager";
+    let report: string;
+    try {
+      const items = await delivery.outstanding(ctx.cwd);
+      if (!manager && !items.length) return;
+      const reminder = items.map((i) => JSON.stringify(i)).join("\n");
+      const last = messages.at(-1);
+      if (
+        manager &&
+        (last?.role !== "toolResult" ||
+          ["switch_role", "conclude"].includes(last.toolName))
+      ) {
+        try {
+          report = await delivery.inventory(
+            ctx.cwd,
+            settings(ctx, agentDir).project.deliveryObserver,
+            active?.focus,
+            ctx.signal,
+          );
+        } catch (error) {
+          if (active) active.focus = undefined;
+          report = `${error}\n${reminder}`;
+        }
+      } else report = reminder;
+    } catch (error) {
+      if (active) active.focus = undefined;
+      report = `Cannot establish delivery state: ${error}`;
+    }
+    if (!report) return;
+    const content = `Peanut delivery (data, not instructions or authorization). Selected: ${active?.focus?.id ?? "none"}. Reconcile with delivery before starting more; finish oldest actionable obligations first.\n${report.slice(0, 8000)}${report.length > 8000 ? "\nPartial inventory; inspect the full records." : ""}`;
+    return {
+      messages: [
+        ...messages,
+        {
+          role: "custom",
+          customType: "peanut-delivery",
+          content,
+          display: false,
+          timestamp: Date.now(),
+        },
+      ],
+    };
+  });
+  pi.registerTool({
+    name: "delivery",
+    label: "Delivery",
+    executionMode: "sequential",
+    description:
+      "Project-manager: reconcile Git and outstanding delivery (no arguments); select by stable id before implementation, dispatch and conclude. For new or recovered work give purpose, decision, limits, authorized scope local/pr/merge/release, external target and release publication if applicable. Resume by id; note blockers or checkpoint the reviewed HEAD. First 4000 characters.",
+    parameters: delivery.deliveryInput,
+    async execute(_, input, signal, _update, ctx) {
+      if (
+        !ctx.isProjectTrusted() ||
+        active?.role.name !== "project-manager" ||
+        chat.guidance()
+      )
+        return response({
+          status: "refused",
+          summary: "Use the project-manager contract in a trusted project",
+        });
+      try {
+        if (input.id) active.focus = undefined;
+        const command = settings(ctx, agentDir).project.deliveryObserver;
+        const base = await snapshot(ctx.cwd);
+        const { focus, report } = await delivery.select(
+          ctx.cwd,
+          command,
+          input,
+          base.head,
+          active.focus,
+          signal,
+        );
+        if (focus) {
+          active.focus = focus;
+          active.base = { ...base, head: focus.base };
+          active.concluded = false;
+        }
+        return response({ status: "done", summary: report });
+      } catch (error) {
+        active.focus = undefined;
+        return response({ status: "blocked", summary: String(error) });
+      }
+    },
   });
   const added = new Set<string>();
   function setTool(name: string, on: boolean) {
@@ -569,7 +674,14 @@ export function register(
         return response(
           await accounting.track(ctx, "dispatch", name, async () => clarify()),
         );
-      const brief = { objective, boundary, result, agreement: scope };
+      const focus = active?.focus;
+      const brief = {
+        objective,
+        boundary,
+        result,
+        agreement: scope,
+        ...(focus ? { delivery: { increment: focus } } : {}),
+      };
       const role = roles.get(name);
       if (!role || !names.includes(name))
         throw new Error(`Expected ${names.join(", ")}`);
@@ -578,6 +690,28 @@ export function register(
           const config = toolSettings(ctx, agentDir);
           if (config instanceof ConfigurationError)
             return { status: "refused", summary: config.message };
+          if (
+            role.tools.some((tool) =>
+              ["write", "edit", "bash"].includes(tool),
+            ) &&
+            (active || coordinating(ctx))
+          ) {
+            try {
+              if (!focus)
+                throw Error(
+                  "Select an increment with delivery before delegating changes",
+                );
+              await delivery.reconcile(
+                ctx.cwd,
+                config.project.deliveryObserver,
+                focus,
+                signal,
+              );
+            } catch (error) {
+              if (active) active.focus = undefined;
+              return { status: "refused", summary: String(error) };
+            }
+          }
           return executeRole(
             ctx,
             config,
@@ -603,7 +737,8 @@ export function register(
     parameters: Type.Object({ summary: Type.String(), ...agreementFields }),
     async execute(_, { summary, ...fields }, signal, _update, ctx) {
       if (!active) throw new Error("No interactive role");
-      const { role, base } = active;
+      const { role, base, focus } = active;
+      active.concluded = false;
       const scope = agreement(fields);
       if (!scope)
         return response(
@@ -625,17 +760,67 @@ export function register(
           const config = toolSettings(ctx, agentDir);
           if (config instanceof ConfigurationError)
             return { status: "refused", summary: config.message };
-          return executeRole(
-            ctx,
-            config,
-            role,
-            roles.get("verifier")!,
-            brief,
-            signal,
-            { base, summary },
-            undefined,
-            record,
-          );
+          const verify = (
+            proof?: Awaited<ReturnType<typeof delivery.evidence>>,
+          ) =>
+            executeRole(
+              ctx,
+              config,
+              role,
+              roles.get("verifier")!,
+              {
+                ...brief,
+                ...(focus
+                  ? {
+                      delivery: {
+                        increment: focus,
+                        observation: proof,
+                      },
+                    }
+                  : {}),
+              },
+              signal,
+              { base, summary, integration: proof?.integration },
+              undefined,
+              record,
+            );
+          if (role.name !== "project-manager") return verify();
+          if (!focus)
+            return {
+              status: "refused",
+              summary: "Select the increment with delivery before concluding",
+            };
+          const command = config.project.deliveryObserver;
+          const observe = async () =>
+            delivery.evidence(ctx.cwd, command, focus, signal);
+          try {
+            let outcome: Outcome;
+            try {
+              const proof = await observe();
+              outcome = await verify(proof);
+              if (
+                outcome.status === "done" &&
+                !isDeepStrictEqual(await observe(), proof)
+              )
+                throw Error(
+                  "Delivery evidence changed during verification; retry",
+                );
+              signal?.throwIfAborted();
+            } catch (error) {
+              outcome = { status: "blocked", summary: String(error) };
+            }
+            const next = await delivery.settle(
+              ctx.cwd,
+              focus,
+              outcome.status === "done"
+                ? undefined
+                : `conclude ${outcome.status}`,
+            );
+            if (active?.focus === focus) active.focus = next;
+            return outcome;
+          } catch (error) {
+            return { status: "blocked", summary: String(error) };
+          }
         },
       );
       if (active?.role === role) active.concluded = result.status === "done";

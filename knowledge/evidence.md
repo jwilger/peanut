@@ -1,5 +1,3 @@
 # Evidence
 
-Ground claims in current files and lines, command output or the authoritative external record. Git and the working tree show actual progress; a prior summary may be stale.
-
-Evidence covers only the scope and revision observed. Changes to source, dependencies or baseline invalidate affected results. Report gaps and pending checks separately from failures and passes so partial verification cannot imply completion.
+Cite current files and lines, commands or authoritative records, not memory. Reconcile Git and remote facts on resume. Report unknown, pending, failed and passed separately. Source, dependency or baseline changes invalidate affected evidence. Failed verification leaves work open: repair or escalate. Approval isn't integration.

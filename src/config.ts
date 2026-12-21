@@ -13,6 +13,7 @@ const projectSchema = T.Object(
     model: T.Optional(nonblank),
     slices: T.Optional(T.Array(nonblank, list)),
     checks: T.Optional(T.Record(key, nonblank, closed)),
+    deliveryObserver: T.Optional(nonblank),
     paths: T.Optional(T.Record(key, T.Array(nonblank, list), closed)),
     context: T.Optional(T.Boolean()),
     roles: T.Optional(

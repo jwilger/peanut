@@ -183,7 +183,7 @@ try {
     // pi never registers them.
     tools: [
       ...["read", "grep", "find", "ls", "edit", "write", "bash"],
-      ...["dispatch", "switch_role", "conclude"],
+      ...["dispatch", "switch_role", "conclude", "delivery"],
     ],
   });
   const watchdog = setTimeout(() => void session.abort(), 420_000);

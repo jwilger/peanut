@@ -102,6 +102,10 @@ export type Brief = {
   boundary: string;
   result: string;
   agreement?: Agreement;
+  delivery?: {
+    increment: import("./delivery.ts").Pending;
+    observation?: unknown;
+  };
 };
 export type Outcome = {
   status: "done" | "blocked" | "refused" | "failed";
