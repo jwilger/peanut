@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.5.0](https://github.com/jwilger/peanut/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Features
+
+* **agents:** give workers and reviewers scoped decision principles ([3655650](https://github.com/jwilger/peanut/commit/3655650bfb653879971a7a9493378d347182c25f))
+* **delivery:** bind optional exact patch reviews to the source ([7810aed](https://github.com/jwilger/peanut/commit/7810aed498dde6a7fa298afc686cf6d125c1c523))
+* **delivery:** observe Peanut main pushes and npm release evidence ([8137dbc](https://github.com/jwilger/peanut/commit/8137dbc60dc9bff2efbaaaefcdc42a3e450b8bf2))
+* **handoffs:** carry the scoped agreement separately from the success claim ([1c09714](https://github.com/jwilger/peanut/commit/1c09714d9681f2e1b75a938a23f73f8d0ba559c1))
+* let agents request an approved Peanut reload ([e1c5dfe](https://github.com/jwilger/peanut/commit/e1c5dfe0e83e7a06b2c4c45c5a74054ee56ab39e))
+* report bounded end-to-end assignment usage ([08baa2a](https://github.com/jwilger/peanut/commit/08baa2af486ebb56c257081e6e21c4b7c44f1db4))
+* **roles:** coordinate by default and switch role contracts automatically ([209d8ee](https://github.com/jwilger/peanut/commit/209d8ee0d9ce3895e7bcc300e54c13a686f214a6))
+* **setup:** discuss both scopes in pi and authorize one file at a time ([eb2ec22](https://github.com/jwilger/peanut/commit/eb2ec22c728f458fc1361d1815575c7c5f525564))
+* **setup:** let the guide choose and revise validated role mappings ([104664d](https://github.com/jwilger/peanut/commit/104664d24e91124fd5d20107d62516ad85af3d55))
+
+
+### Bug Fixes
+
+* compare raw worktree bytes for unfinished assignments ([cc3c6f8](https://github.com/jwilger/peanut/commit/cc3c6f8307050ddf44594bf090f032b0e1e992fd))
+* **delivery:** keep unfinished work visible until verified handoff ([f3f3342](https://github.com/jwilger/peanut/commit/f3f334245f3bbde34c7c440f4bf1a068b5d1fae8))
+* distinguish a worker deletion from staging an existing deletion ([037b5e8](https://github.com/jwilger/peanut/commit/037b5e83f16f9fdf6a5f7ca71246d8d8e2e9be6e))
+* distinguish ignore visibility from worktree edits ([7cc0660](https://github.com/jwilger/peanut/commit/7cc0660019f75e065a40b9b457e7673838941661))
+* make unfinished-work diagnostics portable and explicit about ignored files ([11ee6fc](https://github.com/jwilger/peanut/commit/11ee6fc136060cee7e8b32ea98d32b6198eaded6))
+* report unverified work after a worker omits finish ([766ee2f](https://github.com/jwilger/peanut/commit/766ee2fbc86b6ef5bff204ebc41d1bda658883b7))
+* return the verified conclude handoff with agreement limits ([6287fa7](https://github.com/jwilger/peanut/commit/6287fa7dd06ffb32fc64f6c99ddfdf0ec4af89cd))
+* **roles:** enforce live tool limits and verify risk routing ([f44ef10](https://github.com/jwilger/peanut/commit/f44ef10f1c32ea1b5b4ab780e9cbdc0e85d0d375))
+* **roles:** preserve active session tools across interactive role changes ([8dc3a60](https://github.com/jwilger/peanut/commit/8dc3a60236189fa5eb2e915a75546199389bd008))
+* **setup:** make settings review fill the terminal ([baa84ff](https://github.com/jwilger/peanut/commit/baa84ffc70210c9bd310c12cf5c00f3a444808ba))
+* **setup:** preserve focused edits and discover nested project evidence ([534ea40](https://github.com/jwilger/peanut/commit/534ea40da11c9783a53bf72ac4ba02c8b2a0a0ee))
+* **setup:** preserve omitted project checks and pending paths ([a31eba3](https://github.com/jwilger/peanut/commit/a31eba3dbd181af98081532744765a54f6851920))
+* **setup:** restore inherited roles and review effective project routes ([afc0251](https://github.com/jwilger/peanut/commit/afc0251774f6d5c9fe24e504e959c4ca47ed4bc5))
+* **setup:** retain pending choices after a rejected revision ([18c0fc9](https://github.com/jwilger/peanut/commit/18c0fc94048a97139bd115644d10904a980d8150))
+* **setup:** revise coverage independently of model preferences ([67fb71e](https://github.com/jwilger/peanut/commit/67fb71edd18776ab59ece2536d1c602e3eb8c193))
+* **setup:** stop on ambiguous calls and respect blank abstentions ([c1470df](https://github.com/jwilger/peanut/commit/c1470df793dd4e1926ce2ceecd8f1dd32cc719a0))
+* **setup:** suspend review when pi rejects a draft before execution ([e3c60a4](https://github.com/jwilger/peanut/commit/e3c60a48c0a4a3353fad651750ecc66bc7581e3b))
+* **setup:** undo selected draft changes against the original policy ([c3204a2](https://github.com/jwilger/peanut/commit/c3204a2ff6eb61a067b0c0c5e1ee35cd4bd23beb))
+* **setup:** withdraw individual project proposals without losing other choices ([443bd53](https://github.com/jwilger/peanut/commit/443bd53179488a7602745f750a5e135a0713fdf8))
+
 ## [0.4.0](https://github.com/jwilger/peanut/compare/v0.3.0...v0.4.0) (2026-12-18)
 
 
