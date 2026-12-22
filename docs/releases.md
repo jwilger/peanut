@@ -57,6 +57,31 @@ nix shell .#node -c npm trust github pi-peanut --repo jwilger/peanut --file rele
 ```
 
 Merging the release PR can create a GitHub release and **publish to npm**.
+Use the release merge helper instead of GitHub's default squash message: the
+bot's commit has no rationale, and the default can add a bot co-author trailer.
+In the handoff, give the owner the reviewed PR number, full head and base SHAs,
+exact subject, and a body that explains why this version should ship. Save the
+body (not the subject) as a plain-text rationale file, then preview the merge:
+
+```sh
+node scripts/merge-release.mjs "$pr" "$reviewed_head" "$reviewed_base" "$rationale_file"
+```
+
+Review the exact message printed with the preview ID. Only after completing
+all checks above and obtaining authorization to publish, copy that ID into
+`preview_id` and run the separate merge command:
+
+```sh
+node scripts/merge-release.mjs --apply "$preview_id" "$pr" "$reviewed_head" "$reviewed_base" "$rationale_file"
+```
+
+The helper checks the PR and CI status, and refuses to merge if the subject or
+rationale differs from the preview. GitHub pins the reviewed head at merge,
+not the base: the helper checks the base before the request and verifies the
+actual parent and message afterward. If either differs, inspect the merged
+commit and release state; do not retry or rewrite published history. A merge
+from the GitHub UI does not run this helper.
+
 The workflow checks the exact commit, latest release tag and version, then
 verifies its own Nix archive and publishes with OIDC and provenance. Verify
 both main runs, `npm view pi-peanut@X.Y.Z dist --json`, and the published bytes
