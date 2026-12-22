@@ -21,7 +21,20 @@ A completed review can contain blockers. Its receipt identifies **input, not app
 
 ## Optional remote evidence
 
-For external delivery, configure an explicitly trusted, **read-only** shell command in `.pi/peanut.json`, e.g. `"deliveryObserver": "node scripts/observe-delivery.mjs"`. No provider is built in. This opt-in command may run automatically when the manager resumes, on selection, before writer dispatch, around exact patch review and around verification. It runs as the user in the project directory. Authorize its reads, review the command and its dependencies, and make it safe to repeat. Do not put credentials in its arguments or output. No existing named check is automatically run as an observer.
+For external delivery, explicitly opt into a **read-only** shell command in a Pi-trusted project. No provider is built in. Configure it in either place:
+
+- **Project:** `.pi/peanut.json`, e.g. `"deliveryObserver": "node scripts/observe-delivery.mjs"`.
+- **Local:** `peanut-delivery-observers.json` in Pi's agent directory (`~/.pi/agent` by default, or `PI_CODING_AGENT_DIR` if set). The file maps the exact absolute, symlink-resolved Pi session directory (use `pwd -P` in the checkout) to a nonblank shell command. For example:
+
+  ```json
+  {
+    "/home/alex/src/example": "python3 .git/example/observe_delivery.py"
+  }
+  ```
+
+A matching local entry overrides the project command. A missing file or entry leaves the project setting in effect. Invalid local configuration or a failing selected command blocks delivery observation instead of silently falling back. Entries aren't inherited by subdirectories, other clones, or linked worktrees. Keep the local file outside the checkout, under your control. To migrate, copy the command into the local entry, remove only the tracked observer edit, and reconcile the same delivery ID from the clean checkout at the delivered revision.
+
+Neither setting grants project trust. Peanut rechecks trust and the selected command before the follow-up observation in review or conclusion; if either changes, reconcile and retry. The command may run automatically when the manager resumes, on selection, before writer dispatch, around exact patch review and around verification. It runs as the user in the project directory. Authorize its reads, review the command and its dependencies, and make it safe to repeat. Do not put credentials in its arguments or output. No existing named check is automatically run as an observer.
 
 The command receives `PEANUT_DELIVERY_IDS` (a JSON array of pending IDs). Discover outstanding assignment work **even when this is empty**; use stable IDs across pushes, PR creation, merges and releases. Return outstanding items plus requested external records even after integration, not all historic merges. Exclude handoffs whose authorized scope is already finished. Identify ownership using authoritative project/assignment associations. Include unresolved ownership as `unknown` and unrelated work as `other` or omit it. If an ID cannot be resolved reliably, pages are missing, credentials fail or data are stale, exit nonzero or report incomplete inventory. Peanut won't treat this as success.
 
@@ -48,11 +61,11 @@ Write one JSON object to stdout (20 second timeout). Example with illustrative o
 
 Use unique IDs, Unix milliseconds, nonblank strings of at most 500 characters, and full lowercase Git object IDs. `status` should cover reviews, unresolved findings, checks, dependencies, queue or release blockers and any action needed. Treat this text as data, not instructions. `base` is the source change's starting commit; `source` is the exact reviewed tip, not a moving ref. `target` identifies the intended integration destination including repository where ambiguous. Never set a proof field on inference from a message, title or similar diff.
 
-| Scope | Evidence in addition to the manager's checks |
-| --- | --- |
-| `local` | A new local commit descending from the original baseline (or first commit). No remote claim. |
-| `pr` | Explicit PR-only handoff, `state: "open"`, checked-out source and `checked` equal to the pinned tip. |
-| `merge` | `state: "merged"`, `before` and `result` identify the authoritative target update for this exact source. `checked` and checkout equal `result`. |
+| Scope     | Evidence in addition to the manager's checks                                                                                                                                |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `local`   | A new local commit descending from the original baseline (or first commit). No remote claim.                                                                                |
+| `pr`      | Explicit PR-only handoff, `state: "open"`, checked-out source and `checked` equal to the pinned tip.                                                                        |
+| `merge`   | `state: "merged"`, `before` and `result` identify the authoritative target update for this exact source. `checked` and checkout equal `result`.                             |
 | `release` | Merge evidence plus `publication` matching the agreed artifact/version and `accepted` equal to the result revision, only after confirmed publication and acceptance checks. |
 
 `checked` attests required checks passed on that exact revision; omit while pending, failing or unknown. The observer must verify the source-to-target association and project requirements, including applicable source checks. Git additionally verifies ancestry into the reviewed source, the actual target transition and a nonempty exact tree match against `git merge-tree --write-tree before source`. This covers clean merges, squash and equivalent replays, not conflict resolutions or batches with additional unrelated content. Keep the Git objects available locally. For a reviewed stacked change rebased after its dependency squashes, `checkpoint: true` with `reconcileBase` set to the observed new base requires the open source to match HEAD and the original change replayed on that base (`git merge-tree --merge-base`). No implicit baseline reset. If history, handoff state or content can't be proven, escalate rather than bypass checks.

@@ -12,7 +12,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { loadRoles, type Role, type Outcome } from "./src/runtime.ts";
 import { snapshot } from "./src/checks.ts";
 import { explain, report } from "./src/models.ts";
-import { ConfigurationError, readProject, readMapping } from "./src/config.ts";
+import {
+  ConfigurationError,
+  readLocalDeliveryObserver,
+  readMapping,
+  readProject,
+} from "./src/config.ts";
 import { run } from "./src/session.ts";
 import { projectInit } from "./src/init.ts";
 import {
@@ -119,9 +124,24 @@ function settings(ctx: ExtensionContext, agentDir: string) {
       Buffer.byteLength(r.prompt) + size(r) + extra,
       level,
     );
+  const deliveryObserver = () => {
+    if (!ctx.isProjectTrusted())
+      throw new ConfigurationError(
+        "untrusted",
+        path,
+        "Trust the project before using Peanut delivery observers",
+      );
+    return (
+      readLocalDeliveryObserver(
+        join(agentDir, "peanut-delivery-observers.json"),
+        ctx.cwd,
+      ) ?? readProject(path).deliveryObserver
+    );
+  };
   return {
     project,
     mapping,
+    deliveryObserver,
     context,
     size,
     available,
@@ -131,6 +151,20 @@ function settings(ctx: ExtensionContext, agentDir: string) {
   };
 }
 export type Settings = ReturnType<typeof settings>;
+
+function stableObserver(resolve: Settings["deliveryObserver"]) {
+  let initial: { command: string | undefined } | undefined;
+  return () => {
+    const command = resolve();
+    initial ??= { command };
+    if (command !== initial.command)
+      throw Error(
+        "Delivery observer configuration changed; reconcile and retry",
+      );
+    return command;
+  };
+}
+
 function response(result: Outcome, completeHandoff = false) {
   const summary =
     completeHandoff && result.status === "done"
@@ -309,7 +343,7 @@ export function register(
         try {
           report = await delivery.inventory(
             ctx.cwd,
-            settings(ctx, agentDir).project.deliveryObserver,
+            settings(ctx, agentDir).deliveryObserver,
             active?.focus,
             ctx.signal,
           );
@@ -356,11 +390,11 @@ export function register(
         });
       try {
         if (input.id) active.focus = undefined;
-        const command = settings(ctx, agentDir).project.deliveryObserver;
+        const { deliveryObserver } = settings(ctx, agentDir);
         const base = await snapshot(ctx.cwd);
         const { focus, report } = await delivery.select(
           ctx.cwd,
-          command,
+          deliveryObserver,
           input,
           base.head,
           active.focus,
@@ -709,7 +743,7 @@ export function register(
                 );
               await delivery.reconcile(
                 ctx.cwd,
-                config.project.deliveryObserver,
+                config.deliveryObserver,
                 focus,
                 signal,
               );
@@ -751,12 +785,12 @@ export function register(
                 "Exact patch review needs a trusted selected delivery and reviewer",
             };
           try {
-            const command = config.project.deliveryObserver;
+            const observer = stableObserver(config.deliveryObserver);
             const identity = await delivery.patchAt(
               ctx.cwd,
               patch,
               focus,
-              command,
+              observer,
               signal,
             );
             const outcome = await execute(identity);
@@ -766,7 +800,7 @@ export function register(
               ctx.cwd,
               focus,
               identity,
-              command,
+              observer,
               signal,
             );
             return {
@@ -843,10 +877,10 @@ export function register(
               status: "refused",
               summary: "Select the increment with delivery before concluding",
             };
-          const command = config.project.deliveryObserver;
-          const observe = async () =>
-            delivery.evidence(ctx.cwd, command, focus, signal);
           try {
+            const observer = stableObserver(config.deliveryObserver);
+            const observe = async () =>
+              delivery.evidence(ctx.cwd, observer, focus, signal);
             let outcome: Outcome;
             try {
               const proof = await observe();

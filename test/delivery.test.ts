@@ -4,7 +4,9 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -109,7 +111,7 @@ function repo(t: TestContext, remote = true) {
   });
   const prompts: string[] = [];
   const hooks = { onReview: () => {} };
-  function session(root = cwd) {
+  function session(root = cwd, isProjectTrusted = () => true) {
     const model = {
       provider: "fixture",
       id: "model",
@@ -120,7 +122,7 @@ function repo(t: TestContext, remote = true) {
     const ctx = {
       cwd: root,
       model,
-      isProjectTrusted: () => true,
+      isProjectTrusted,
       isIdle: () => true,
       hasUI: true,
       modelRegistry: { getAvailable: () => [model] },
@@ -222,6 +224,191 @@ const review = {
   boundary: "file",
   result: "Findings and gaps",
 };
+
+function localObserver(r: ReturnType<typeof repo>, command: string) {
+  writeFileSync(
+    join(r.dir, "peanut-delivery-observers.json"),
+    JSON.stringify({ [realpathSync(r.cwd)]: command }),
+  );
+}
+
+const release = { ...merge, scope: "release", publication: "export@1.0.0" };
+
+for (const observer of ["local", "tracked", "both"]) {
+  test(`release delivery from the primary checkout (observer: ${observer})`, async (t) => {
+    const r = repo(t, observer !== "local"),
+      a = r.session();
+    if (observer !== "tracked") {
+      localObserver(r, "node ../local.cjs");
+      writeFileSync(
+        join(r.dir, "local.cjs"),
+        "process.stdout.write(JSON.stringify(require('./facts.json')))",
+      );
+    }
+    if (observer === "both")
+      writeFileSync(join(r.dir, "observe.cjs"), "process.exit(1)");
+    r.git("switch", "-qc", "source");
+    r.commit("first");
+    const source = r.commit("fixed");
+    const pr = r.pr(source);
+    r.facts([pr], "fixture remote release policy");
+    await a.enter();
+    assert.match(await a.resume(), /fixture remote release policy/);
+    const selected = await a.call("delivery", release);
+    assert.equal(selected.details.status, "done", selected.details.summary);
+    const reviewed = await a.call("dispatch", { ...review, patch: "head" });
+    assert.equal(reviewed.details.status, "done", reviewed.details.summary);
+    r.git("switch", "-q", "main");
+    r.git("merge", "-q", "--squash", "source");
+    const result = r.commit("fixed");
+    assert.notEqual(result, source);
+    r.facts([
+      {
+        ...pr,
+        state: "merged",
+        before: r.base,
+        result,
+        checked: result,
+        publication: release.publication,
+        accepted: result,
+      },
+    ]);
+    const b = r.session();
+    await b.enter();
+    const reconciled = await b.call("delivery", { id: release.id });
+    assert.equal(reconciled.details.status, "done", reconciled.details.summary);
+    assert.ok(reconciled.details.summary.includes(result));
+    if (observer === "local") {
+      writeFileSync(join(r.cwd, "file"), "dirty tracked content");
+      const dirty = await b.call("conclude", done);
+      assert.equal(dirty.details.status, "blocked");
+      assert.match(dirty.details.summary, /Tracked changes differ from HEAD/);
+      r.git("restore", "file");
+    }
+    assert.equal(r.git("status", "--porcelain"), "");
+    assert.equal(r.git("rev-parse", "HEAD"), result);
+    const finish = await b.call("conclude", done);
+    assert.equal(finish.details.status, "done", finish.details.summary);
+    r.facts([]);
+    assert.doesNotMatch(await b.resume(), /Fix export/);
+  });
+}
+
+test("a local observer entry for a different checkout does not override the tracked observer", async (t) => {
+  const r = repo(t),
+    a = r.session();
+  writeFileSync(
+    join(r.dir, "peanut-delivery-observers.json"),
+    JSON.stringify({ [join(r.dir, "other")]: "touch ../ran; exit 1" }),
+  );
+  r.facts([r.pr(r.commit("fixed"))]);
+  await a.enter();
+  const selected = await a.call("delivery", merge);
+  assert.equal(selected.details.status, "done", selected.details.summary);
+  assert.equal(existsSync(join(r.dir, "ran")), false);
+});
+
+test("invalid relative observer keys block observation rather than running the tracked command", async (t) => {
+  const r = repo(t),
+    a = r.session();
+  r.config();
+  writeFileSync(
+    join(r.dir, "observe.cjs"),
+    "require('node:fs').writeFileSync('../ran', ''); process.stdout.write(JSON.stringify(require('./facts.json')))",
+  );
+  writeFileSync(
+    join(r.dir, "peanut-delivery-observers.json"),
+    JSON.stringify({ "./project": "touch ../ran" }),
+  );
+  await a.enter();
+  const result = await a.call("delivery");
+  assert.equal(result.details.status, "blocked", result.details.summary);
+  assert.match(
+    result.details.summary,
+    /peanut-delivery-observers\.json.*absolute/i,
+  );
+  assert.equal(existsSync(join(r.dir, "ran")), false);
+});
+
+test("a trusted symlinked session uses the observer for its physical checkout", async (t) => {
+  const r = repo(t, false);
+  const alias = join(r.dir, "alias");
+  symlinkSync(r.cwd, alias, "dir");
+  const a = r.session(alias);
+  localObserver(r, "node ../observe.cjs");
+  r.facts([r.pr(r.commit("fixed"))]);
+  await a.enter();
+  const selected = await a.call("delivery", merge);
+  assert.equal(selected.details.status, "done", selected.details.summary);
+});
+
+for (const change of ["trust", "registration"]) {
+  for (const action of ["review", "conclude"]) {
+    test(`${action} cannot invoke the old observer after ${change} changes`, async (t) => {
+      const r = repo(t, false);
+      let trusted = true;
+      const a = r.session(r.cwd, () => trusted);
+      const source = r.commit("fixed");
+      r.facts([r.pr(source)]);
+      localObserver(
+        r,
+        "test ! -e ../revoked || touch ../ran-after-revocation; node ../observe.cjs",
+      );
+      await a.enter();
+      const selected = await a.call("delivery", { ...merge, scope: "pr" });
+      assert.equal(selected.details.status, "done", selected.details.summary);
+      r.hooks.onReview = () => {
+        writeFileSync(join(r.dir, "revoked"), "");
+        if (change === "trust") trusted = false;
+        else
+          rmSync(join(r.dir, "peanut-delivery-observers.json"), {
+            force: true,
+          });
+      };
+      const result =
+        action === "review"
+          ? await a.call("dispatch", { ...review, patch: "head" })
+          : await a.call("conclude", done);
+      assert.equal(existsSync(join(r.dir, "ran-after-revocation")), false);
+      assert.equal(result.details.status, "blocked", result.details.summary);
+      assert.match(
+        result.details.summary,
+        change === "trust"
+          ? /Trust the project/
+          : /observer configuration changed/i,
+      );
+    });
+  }
+}
+
+test("an untrusted project cannot invoke its local observer, even with a prior selection", async (t) => {
+  const r = repo(t, false);
+  let trusted = true;
+  const a = r.session(r.cwd, () => trusted);
+  await a.enter();
+  const selected = await a.call("delivery", local);
+  assert.equal(selected.details.status, "done", selected.details.summary);
+  r.git("rm", "-q", ".pi/peanut.json");
+  r.commit("changed");
+  localObserver(r, "touch ../ran; node ../observe.cjs");
+  trusted = false;
+  assert.doesNotMatch(await a.resume(), /current branches required/);
+  assert.equal((await a.call("delivery")).details.status, "refused");
+  assert.notEqual(
+    (
+      await a.call("dispatch", {
+        ...agreement,
+        role: "deliverer",
+        objective: "deliver",
+        boundary: "export",
+        result: "commit",
+      })
+    ).details.status,
+    "done",
+  );
+  assert.notEqual((await a.call("conclude", done)).details.status, "done");
+  assert.equal(existsSync(join(r.dir, "ran")), false);
+});
 
 test("staged patch is immutable across review and bound to the committed tree in a linked checkout", async (t) => {
   const r = repo(t, false),

@@ -177,15 +177,18 @@ export async function current(cwd: string, focus?: Pending) {
     throw Error("Use delivery to reconcile and select unfinished work first");
   return items;
 }
+// Resolve authorization only when an observation is about to start.
+type Observer = () => string | undefined;
+
 // This is the input to a completed review, not a verdict or permission.
 export async function patchAt(
   cwd: string,
   kind: Patch["kind"],
   item: Pending,
-  command?: string,
+  observer?: Observer,
   signal?: AbortSignal,
 ): Promise<Patch> {
-  const { record } = await reconcile(cwd, command, item, signal);
+  const { record } = await reconcile(cwd, observer, item, signal);
   const head = await revision(cwd);
   if (!head) throw Error("Patch review needs an existing HEAD");
   if (record?.state === "merged" && (kind !== "head" || head !== record.source))
@@ -205,10 +208,10 @@ export async function rememberPatch(
   cwd: string,
   focus: Pending,
   patch: Patch,
-  command?: string,
+  observer?: Observer,
   signal?: AbortSignal,
 ) {
-  const now = await patchAt(cwd, patch.kind, focus, command, signal);
+  const now = await patchAt(cwd, patch.kind, focus, observer, signal);
   const items = await current(cwd, focus);
   if (now.head !== patch.head || now.tree !== patch.tree)
     throw Error("Patch changed during review; inspect and review again");
@@ -342,12 +345,12 @@ function match(item: Pending, facts?: Inventory) {
 // checkpointing. Recheck the selection after waiting on the external read.
 async function refresh(
   cwd: string,
-  command?: string,
+  observer?: Observer,
   focus?: Pending,
   signal?: AbortSignal,
 ) {
   const prior = await outstanding(cwd);
-  const facts = await observe(cwd, command, prior, signal);
+  const facts = await observe(cwd, observer?.(), prior, signal);
   const published = new Set(
     facts?.items.filter((r) => r.owner === "assignment").map((r) => r.id),
   );
@@ -364,22 +367,23 @@ async function refresh(
 
 export async function inventory(
   cwd: string,
-  command?: string,
+  observer?: Observer,
   focus?: Pending,
   signal?: AbortSignal,
 ) {
-  const { items, facts } = await refresh(cwd, command, focus, signal);
+  const { items, facts } = await refresh(cwd, observer, focus, signal);
   return summary(items, facts);
 }
 export async function select(
   cwd: string,
-  command: string | undefined,
+  observer: Observer,
+
   input: Static<typeof deliveryInput>,
   head: string | null,
   previous?: Pending,
   signal?: AbortSignal,
 ) {
-  const { items, facts } = await refresh(cwd, command, previous, signal);
+  const { items, facts } = await refresh(cwd, observer, previous, signal);
   const local = [
     await git(cwd, "worktree", "list", "--porcelain"),
     await git(cwd, "branch", "-vv", "--no-color"),
@@ -536,17 +540,17 @@ function preview(
 
 export async function reconcile(
   cwd: string,
-  command: string | undefined,
+  observer: Observer | undefined,
   item: Pending,
   signal?: AbortSignal,
 ) {
-  const { facts, record } = await refresh(cwd, command, item, signal);
+  const { facts, record } = await refresh(cwd, observer, item, signal);
   return { record, policy: facts?.policy };
 }
 
 export async function evidence(
   cwd: string,
-  command: string | undefined,
+  observer: Observer,
   item: Pending,
   signal?: AbortSignal,
 ): Promise<{
@@ -555,7 +559,7 @@ export async function evidence(
   integration?: Integration;
   record?: Inventory["items"][number];
 }> {
-  const { record, policy } = await reconcile(cwd, command, item, signal);
+  const { record, policy } = await reconcile(cwd, observer, item, signal);
   const head = await revision(cwd);
   const context = preview(cwd, head, item, record);
   if (await git(cwd, "status", "--porcelain", "--untracked-files=no"))

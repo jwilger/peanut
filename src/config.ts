@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { Type as T, type TSchema, type Static } from "typebox";
 import { Value } from "typebox/value";
@@ -22,6 +22,7 @@ const projectSchema = T.Object(
   },
   closed,
 );
+const deliveryObserversSchema = T.Record(T.String(), nonblank, closed);
 const tier = T.Union([
   T.Literal("light"),
   T.Literal("standard"),
@@ -168,6 +169,17 @@ export function readProject(path: string) {
 }
 export function readMapping(path: string) {
   return read(path, mappingSchema);
+}
+export function readLocalDeliveryObserver(path: string, cwd: string) {
+  const observers = read(path, deliveryObserversSchema);
+  if (Object.keys(observers).some((key) => !isAbsolute(key)))
+    throw new ConfigurationError(
+      "invalid-config",
+      path,
+      `${path}: observer keys must be absolute checkout paths (use pwd -P)`,
+    );
+  const project = realpathSync(cwd);
+  return Object.hasOwn(observers, project) ? observers[project] : undefined;
 }
 function describe<S extends TSchema>(
   schema: S,
