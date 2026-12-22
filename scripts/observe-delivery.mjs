@@ -112,16 +112,29 @@ function direct(id, base) {
 
 // Require the registry's own integrity and provenance to identify the release build.
 function publication(result) {
-  const release = api("releases/latest");
+  const manifest = JSON.parse(
+    read("git", "show", `${result}:.release-please-manifest.json`),
+  );
+  const version = manifest["."];
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  const tag = `v${version}`;
+  // A checked merge can be observed before the release exists. A missing
+  // historical tag is not acceptance, but it need not hide the checked merge.
+  let release;
+  try {
+    release = api(`releases/tags/${tag}`);
+  } catch (error) {
+    if (!String(error.stderr).includes("(HTTP 404)")) throw error;
+    return {};
+  }
   if (
+    release.tag_name !== tag ||
     release.target_commitish !== result ||
     release.draft ||
-    release.prerelease
+    release.prerelease ||
+    api(`git/ref/tags/${tag}`).object.sha !== result
   )
     return {};
-  const version = release.tag_name.match(/^v(\d+\.\d+\.\d+)$/)?.[1];
-  assert.ok(version);
-  if (api(`git/ref/tags/v${version}`).object.sha !== result) return {};
   const name = `pi-peanut@${version}`;
   const { dist, name: pkg, version: published } = get(`pi-peanut/${version}`);
   assert.equal(pkg, "pi-peanut");

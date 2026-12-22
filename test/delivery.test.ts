@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -81,10 +82,10 @@ function repo(t: TestContext, remote = true) {
       }),
     );
   config();
-  const commit = (value: string) => {
+  const commit = (value: string, message = "Same message") => {
     writeFileSync(join(cwd, "file"), value);
     git("add", ".");
-    git("commit", "-qm", "Same message");
+    git("commit", "-qm", message);
     return git("rev-parse", "HEAD");
   };
   const base = commit("initial");
@@ -110,8 +111,12 @@ function repo(t: TestContext, remote = true) {
     checked: source,
   });
   const prompts: string[] = [];
-  const hooks = { onReview: () => {} };
-  function session(root = cwd, isProjectTrusted = () => true) {
+  const hooks: {
+    onReview: () => void;
+    verdict?: string;
+    confirm?: (message: string, choices: string[]) => string | undefined;
+  } = { onReview: () => {} };
+  function session(root = cwd, isProjectTrusted = () => true, mode = "tui") {
     const model = {
       provider: "fixture",
       id: "model",
@@ -121,12 +126,20 @@ function repo(t: TestContext, remote = true) {
     };
     const ctx = {
       cwd: root,
+      mode,
       model,
       isProjectTrusted,
       isIdle: () => true,
       hasUI: true,
       modelRegistry: { getAvailable: () => [model] },
-      ui: { setStatus() {}, notify() {} },
+      ui: {
+        setStatus() {},
+        notify(message: string) {
+          notices.push(message);
+        },
+        select: async (message: string, choices: string[]) =>
+          hooks.confirm?.(message, choices),
+      },
     } as unknown as ExtensionCommandContext;
     type Handler = (event: unknown, ctx: ExtensionCommandContext) => unknown;
     type Tool = (
@@ -139,14 +152,17 @@ function repo(t: TestContext, remote = true) {
       details: { status: string; summary: string };
       content: { text: string }[];
     }>;
+    const notices: string[] = [];
     const events = new Map<string, Handler>(),
+      commands = new Map<string, Handler>(),
       tools = new Map<string, Tool>();
     register(
       {
         on: (name: string, h: Handler) => events.set(name, h),
         registerTool: ({ name, execute }: { name: string; execute: Tool }) =>
           tools.set(name, execute),
-        registerCommand() {},
+        registerCommand: (name: string, { handler }: { handler: Handler }) =>
+          commands.set(name, handler),
         getActiveTools: () => [],
         setActiveTools() {},
         setModel: async () => true,
@@ -168,10 +184,11 @@ function repo(t: TestContext, remote = true) {
             return {
               status: "done",
               summary: prompt.includes("Judge only these conditions")
-                ? "1 PASS fixture:1 verified\n2 PASS fixture:1 reviewed" +
-                  (prompt.includes("Every blocker cites")
-                    ? "\n3 PASS fixture:1 scope"
-                    : "")
+                ? (hooks.verdict ??
+                  "1 PASS fixture:1 verified\n2 PASS fixture:1 reviewed" +
+                    (prompt.includes("Every blocker cites")
+                      ? "\n3 PASS fixture:1 scope"
+                      : ""))
                 : "reviewed",
               tokens: 1,
               cost: 1,
@@ -200,7 +217,11 @@ function repo(t: TestContext, remote = true) {
       call("switch_role", { role: "project-manager", reason: "Deliver" });
     const edit = () =>
       events.get("tool_call")!({ toolName: "edit", input: {} }, ctx);
-    return { call, enter, edit, resume };
+    const command = async (name: string, args = "") => {
+      await commands.get(name)?.(args, ctx);
+      return notices.at(-1) ?? "No command response";
+    };
+    return { call, command, enter, edit, resume };
   }
   return {
     dir,
@@ -260,7 +281,10 @@ for (const observer of ["local", "tracked", "both"]) {
     assert.equal(reviewed.details.status, "done", reviewed.details.summary);
     r.git("switch", "-q", "main");
     r.git("merge", "-q", "--squash", "source");
-    const result = r.commit("fixed");
+    const result = r.commit(
+      "fixed",
+      "chore: release 1.0.0\n\nShip the corrected export.",
+    );
     assert.notEqual(result, source);
     r.facts([
       {
@@ -293,6 +317,216 @@ for (const observer of ["local", "tracked", "both"]) {
     assert.doesNotMatch(await b.resume(), /Fix export/);
   });
 }
+
+async function shipped(
+  t: TestContext,
+  message = "chore(main): release 1.0.0\n\nCo-authored-by: release-bot <bot@example.invalid>",
+  mode = "tui",
+  modeled = false,
+) {
+  const r = repo(t),
+    a = r.session(r.cwd, () => true, mode);
+  const model = join(r.dir, "model.teml.yaml");
+  if (modeled) {
+    writeFileSync(model, "slices:\n  - Export: { meta: { Approved: true } }\n");
+    symlinkSync(model, join(r.cwd, "model.teml.yaml"));
+    const config = join(r.cwd, ".pi/peanut.json");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(config, "utf8")),
+        model: "model.teml.yaml",
+        slices: ["Export"],
+      }),
+    );
+    r.git("add", ".pi/peanut.json", "model.teml.yaml");
+    r.git("commit", "-qm", "Configure model");
+  }
+  const base = r.git("rev-parse", "HEAD");
+  r.git("switch", "-qc", "source");
+  const source = r.commit("fixed");
+  const pr = { ...r.pr(source), base };
+  r.facts([pr]);
+  await a.enter();
+  assert.equal((await a.call("delivery", release)).details.status, "done");
+  assert.equal(
+    (await a.call("dispatch", { ...review, patch: "head" })).details.status,
+    "done",
+  );
+  r.git("switch", "-q", "main");
+  r.git("merge", "-q", "--squash", "source");
+  r.git("commit", "-qm", message);
+  const result = r.git("rev-parse", "HEAD");
+  const published = {
+    ...pr,
+    state: "merged",
+    before: base,
+    result,
+    checked: result,
+    publication: release.publication,
+    accepted: result,
+  };
+  r.facts([published]);
+  assert.equal(
+    (await a.call("delivery", { id: pr.id })).details.status,
+    "done",
+  );
+  return { r, a, model, published };
+}
+
+const requestException = { ...done, requestReleaseException: true };
+const exceptionCommand = "peanut-release-exception";
+
+test("only the owner can close an exactly verified release with the commit-message finding retained", async (t) => {
+  const { r, a, published } = await shipped(t);
+  const normal = await a.call("conclude", done);
+  assert.notEqual(
+    normal.details.status,
+    "done",
+    "ordinary conclusion must not silently waive commit message policy",
+  );
+  const prepared = await a.call("conclude", requestException);
+  assert.match(prepared.details.summary, /\/peanut-release-exception/);
+  assert.notEqual(prepared.details.status, "done");
+  assert.match(await a.resume(), /Fix export/);
+  r.hooks.confirm = (prompt, choices) => {
+    assert.ok(prompt.includes(published.result));
+    assert.match(prompt, /Co-authored-by/);
+    assert.match(prompt, /rationale/);
+    return choices[1];
+  };
+  assert.match(
+    await a.command(exceptionCommand, release.id),
+    /closed.*noncompliant/i,
+  );
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(r.cwd, ".git/peanut-delivery.json"), "utf8")),
+    [],
+  );
+  const b = r.session();
+  await b.enter();
+  for (const [field, value] of [
+    ["publication", "export@2.0.0"],
+    ["accepted", undefined],
+    ["checked", undefined],
+    ["before", undefined],
+    ["base", "f".repeat(40)],
+  ] as const) {
+    const status = `Conflicting ${field} evidence`;
+    r.facts([{ ...published, [field]: value, status }]);
+    const conflict = await b.call("delivery", { ...local, id: "unrelated" });
+    assert.notEqual(conflict.details.status, "done", status);
+    assert.match(
+      (await b.call("delivery")).details.summary,
+      new RegExp(status),
+    );
+  }
+  r.facts([published]);
+  // Even if rediscovered by the observer, this release is not actionable again.
+  const next = await b.call("delivery", { ...local, id: "unrelated" });
+  assert.equal(next.details.status, "done", next.details.summary);
+  assert.match(next.details.summary, /closed.*noncompliant/i);
+  assert.match(next.details.summary, /Co-authored-by/);
+  assert.ok(next.details.summary.includes(published.result));
+  assert.notEqual(
+    (await b.call("delivery", { id: release.id })).details.status,
+    "done",
+  );
+});
+
+for (const blocker of [
+  "review",
+  "publication",
+  "CI",
+  "dirty",
+  "revision",
+  "decline",
+  "changed proof",
+  "changed selection",
+]) {
+  test(`release exception cannot retire the obligation after ${blocker}`, async (t) => {
+    const { r, a, published } = await shipped(t);
+    if (blocker === "review")
+      r.hooks.verdict = "1 FAIL file:1 unrelated blocker\n2 PASS file:1 scope";
+    if (blocker === "publication")
+      r.facts([{ ...published, accepted: undefined }]);
+    if (blocker === "CI") r.facts([{ ...published, checked: undefined }]);
+    if (blocker === "dirty") writeFileSync(join(r.cwd, "file"), "dirty");
+    if (blocker === "revision") r.git("switch", "-q", "source");
+    const prepared = await a.call("conclude", requestException);
+    assert.notEqual(prepared.details.status, "done");
+    const approvals = ["decline", "changed proof", "changed selection"];
+    if (approvals.includes(blocker))
+      assert.match(prepared.details.summary, /\/peanut-release-exception/);
+    else
+      assert.doesNotMatch(
+        prepared.details.summary,
+        /\/peanut-release-exception/,
+      );
+    if (blocker === "changed selection") {
+      const b = r.session();
+      await b.enter();
+      await b.call("delivery", { id: release.id, note: "New selection" });
+    }
+    r.hooks.confirm = (_, choices) => {
+      if (!approvals.includes(blocker))
+        assert.fail("approval offered without proof");
+      if (blocker === "changed proof")
+        r.facts([{ ...published, accepted: undefined }]);
+      return choices[blocker === "decline" ? 0 : 1];
+    };
+    assert.doesNotMatch(
+      await a.command(exceptionCommand, release.id),
+      /closed.*noncompliant/i,
+    );
+    assert.match(await a.resume(), /Fix export/);
+  });
+}
+
+test("RPC cannot approve a release exception even if it implements the UI", async (t) => {
+  const { r, a } = await shipped(t, undefined, "rpc");
+  assert.match(
+    (await a.call("conclude", requestException)).details.summary,
+    /\/peanut-release-exception/,
+  );
+  r.hooks.confirm = (_, choices) => {
+    assert.fail(`RPC approval offered: ${choices}`);
+  };
+  assert.match(
+    await a.command(exceptionCommand, release.id),
+    /No matching verified release exception/,
+  );
+  assert.match(await a.resume(), /Fix export/);
+});
+
+test("withdrawal of approval outside the checkout invalidates the exception", async (t) => {
+  const { r, a, model } = await shipped(t, undefined, "tui", true);
+  const prepared = await a.call("conclude", requestException);
+  assert.match(prepared.details.summary, /\/peanut-release-exception/);
+  r.hooks.confirm = (_, choices) => {
+    writeFileSync(
+      model,
+      "slices:\n  - Export: { meta: { Approved: false } }\n",
+    );
+    return choices[1];
+  };
+  assert.match(
+    await a.command(exceptionCommand, release.id),
+    /approved model changed/,
+  );
+  assert.match(await a.resume(), /Fix export/);
+});
+
+test("an ordinary compliant release does not need or accept an exception", async (t) => {
+  const { a } = await shipped(
+    t,
+    "chore: release 1.0.0\n\nShip the corrected export.",
+  );
+  const prepared = await a.call("conclude", requestException);
+  assert.match(prepared.details.summary, /No eligible commit-message finding/);
+  assert.notEqual(prepared.details.status, "done");
+  assert.equal((await a.call("conclude", done)).details.status, "done");
+});
 
 test("a local observer entry for a different checkout does not override the tracked observer", async (t) => {
   const r = repo(t),
@@ -1174,7 +1408,10 @@ test("real Pi: a compacted autonomous continuation sees refreshed facts and cann
 
 test("a release waits for acceptance of the requested publication, not an integration freeze", async (t) => {
   const r = repo(t);
-  const source = r.commit("fixed");
+  const source = r.commit(
+    "fixed",
+    "chore: release v1\n\nShip the corrected export.",
+  );
   const record = {
     ...r.pr(source),
     state: "merged",

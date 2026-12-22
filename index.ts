@@ -6,7 +6,8 @@ import {
   CONFIG_DIR_NAME,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { loadRoles, type Role, type Outcome } from "./src/runtime.ts";
@@ -165,6 +166,14 @@ function stableObserver(resolve: Settings["deliveryObserver"]) {
   };
 }
 
+async function approvalInput(ctx: ExtensionContext, agentDir: string) {
+  const project = settings(ctx, agentDir).project;
+  return {
+    project,
+    model: project.model && (await readFile(resolve(ctx.cwd, project.model))),
+  };
+}
+
 function response(result: Outcome, completeHandoff = false) {
   const summary =
     completeHandoff && result.status === "done"
@@ -241,6 +250,16 @@ export function register(
       return (name) => size(roles.get(name)!);
     },
   );
+  let exceptionCandidate:
+    | {
+        focus: delivery.Pending;
+        observe: (signal?: AbortSignal) => ReturnType<typeof delivery.evidence>;
+        proof: Awaited<ReturnType<typeof delivery.evidence>>;
+        findings: Awaited<ReturnType<typeof delivery.releaseMessageFindings>>;
+        cwd: string;
+        approvalInput: Awaited<ReturnType<typeof approvalInput>>;
+      }
+    | undefined;
   let active:
     | {
         role: Role;
@@ -294,6 +313,7 @@ export function register(
     "switch_role",
   ]);
   pi.on("tool_call", ({ toolName, input }, ctx) => {
+    if (!readOnly.has(toolName)) exceptionCandidate = undefined;
     const blocked = chat.block(toolName, input, ctx);
     if (blocked) return blocked;
     if (!active) return;
@@ -814,15 +834,106 @@ export function register(
       );
     },
   });
+  const forgetException = () => {
+    exceptionCandidate = undefined;
+  };
+  pi.on("session_shutdown", forgetException);
+  pi.on("session_before_switch", forgetException);
+  pi.on("session_before_fork", forgetException);
+  pi.on("session_before_tree", forgetException);
+  pi.registerCommand("peanut-release-exception", {
+    description:
+      "Owner: close an exactly verified release with a recorded commit-message exception",
+    async handler(args, ctx) {
+      const candidate = exceptionCandidate;
+      const { focus, proof, findings } = candidate ?? {};
+      const eligible = () =>
+        candidate &&
+        exceptionCandidate === candidate &&
+        ctx.mode === "tui" &&
+        ctx.hasUI &&
+        ctx.isIdle() &&
+        !ctx.signal?.aborted &&
+        ctx.isProjectTrusted() &&
+        active?.role.name === "project-manager" &&
+        active.focus === focus &&
+        candidate.cwd === ctx.cwd &&
+        args.trim() === focus?.id;
+      if (!eligible() || !candidate || !focus || !proof?.record || !findings)
+        return ctx.ui.notify(
+          "No matching verified release exception to approve.",
+          "warning",
+        );
+      const stillVerified = async () =>
+        isDeepStrictEqual(await candidate.observe(ctx.signal), proof) &&
+        eligible() &&
+        isDeepStrictEqual(
+          await approvalInput(ctx, agentDir),
+          candidate.approvalInput,
+        ) &&
+        eligible();
+      const cancel = "Keep the delivery open";
+      const approve = "Close with the recorded policy exception";
+      try {
+        if (!(await stillVerified()))
+          throw Error(
+            "Delivery evidence or approved model changed; verify again",
+          );
+        const choice = await ctx.ui.select(
+          `Close ${JSON.stringify(focus.id)} as a verified release with a noncompliant commit message?\nTarget: ${JSON.stringify(focus.target)}\nReviewed source: ${focus.source}\nPublished result: ${proof.head}\nPublication: ${JSON.stringify(focus.publication)}\nFindings: ${findings.map((f) => delivery.findingText[f]).join("; ")}\nThis changes only the local delivery record, not Git or the publication.`,
+          [cancel, approve],
+          { timeout: 60_000, blockedKind: "permission", signal: ctx.signal },
+        );
+        if (choice !== approve || !eligible())
+          return ctx.ui.notify(
+            "Release exception not approved; delivery remains open.",
+            "warning",
+          );
+        if (!(await stillVerified()))
+          throw Error(
+            "Delivery evidence or approved model changed; verify again",
+          );
+        await delivery.closeReleaseException(
+          ctx.cwd,
+          focus,
+          proof.record,
+          findings,
+        );
+        if (active?.focus === focus) {
+          active.focus = undefined;
+          active.concluded = true;
+        }
+        ctx.ui.notify(
+          `${focus.id} closed with noncompliant commit message: ${findings.map((f) => delivery.findingText[f]).join("; ")}.`,
+          "info",
+        );
+      } catch (error) {
+        ctx.ui.notify(`Release exception not recorded: ${error}`, "warning");
+      } finally {
+        if (exceptionCandidate === candidate) exceptionCandidate = undefined;
+      }
+    },
+  });
   pi.registerTool({
     name: "conclude",
     label: "Conclude",
     defaultActive: false,
     executionMode: "sequential",
     description:
-      "Check interactive role completion. Include evidence and gaps.",
-    parameters: Type.Object({ summary: Type.String(), ...agreementFields }),
-    async execute(_, { summary, ...fields }, signal, _update, ctx) {
+      "Check interactive role completion. Include evidence and gaps. For an already published release with an immutable commit-message finding, requestReleaseException prepares owner approval without closing it.",
+    parameters: Type.Object({
+      summary: Type.String(),
+      ...agreementFields,
+      requestReleaseException: Type.Optional(Type.Boolean()),
+    }),
+    async execute(
+      _,
+      { summary, requestReleaseException, ...fields },
+      signal,
+      _update,
+      ctx,
+    ) {
+      exceptionCandidate = undefined;
       if (!active) throw new Error("No interactive role");
       const { role, base, focus } = active;
       active.concluded = false;
@@ -849,6 +960,7 @@ export function register(
             return { status: "refused", summary: config.message };
           const verify = (
             proof?: Awaited<ReturnType<typeof delivery.evidence>>,
+            releaseException?: string[],
           ) =>
             executeRole(
               ctx,
@@ -867,10 +979,30 @@ export function register(
                   : {}),
               },
               signal,
-              { base, summary, integration: proof?.integration },
+              {
+                base,
+                summary,
+                integration: proof?.integration,
+                releaseException,
+              },
               undefined,
               record,
             );
+          if (
+            requestReleaseException &&
+            (role.name !== "project-manager" ||
+              focus?.scope !== "release" ||
+              focus.patch?.kind !== "head" ||
+              focus.patch.from !==
+                (focus.patch.replayedTo
+                  ? focus.reconciledFrom?.base
+                  : focus.base))
+          )
+            return {
+              status: "refused",
+              summary:
+                "A release exception requires a selected published release and exact review of the entire change (patch: head).",
+            };
           if (role.name !== "project-manager") return verify();
           if (!focus)
             return {
@@ -879,20 +1011,61 @@ export function register(
             };
           try {
             const observer = stableObserver(config.deliveryObserver);
-            const observe = async () =>
-              delivery.evidence(ctx.cwd, observer, focus, signal);
+            const observe = (abort?: AbortSignal) =>
+              delivery.evidence(ctx.cwd, observer, focus, abort);
             let outcome: Outcome;
             try {
-              const proof = await observe();
-              outcome = await verify(proof);
+              const proof = await observe(signal);
+              const findings =
+                focus.scope === "release" && proof.head
+                  ? await delivery.releaseMessageFindings(ctx.cwd, proof.head)
+                  : [];
+              const reasons = findings.map((f) => delivery.findingText[f]);
+              if (requestReleaseException && !findings.length)
+                throw Error(
+                  "No eligible commit-message finding; use ordinary conclusion",
+                );
+              if (!requestReleaseException && findings.length)
+                throw Error(
+                  `Release commit message is noncompliant: ${reasons.join("; ")}`,
+                );
+              const inputs = requestReleaseException
+                ? await approvalInput(ctx, agentDir)
+                : undefined;
+              if (inputs && !isDeepStrictEqual(inputs.project, config.project))
+                throw Error("Project checks changed; verify again");
+              outcome = await verify(
+                proof,
+                requestReleaseException ? reasons : undefined,
+              );
               if (
                 outcome.status === "done" &&
-                !isDeepStrictEqual(await observe(), proof)
+                !isDeepStrictEqual(await observe(signal), proof)
               )
                 throw Error(
                   "Delivery evidence changed during verification; retry",
                 );
               signal?.throwIfAborted();
+              if (inputs && outcome.status === "done") {
+                if (
+                  !isDeepStrictEqual(await approvalInput(ctx, agentDir), inputs)
+                )
+                  throw Error(
+                    "Project checks or approved model changed; verify again",
+                  );
+                exceptionCandidate = {
+                  focus,
+                  proof,
+                  findings,
+                  observe,
+                  cwd: ctx.cwd,
+                  approvalInput: inputs,
+                };
+                return {
+                  status: "blocked",
+                  summary: `Release evidence and independent verification passed; commit message is noncompliant (${reasons.join("; ")}). The owner can run /peanut-release-exception ${focus.id} to review and approve local closure.`,
+                };
+              }
             } catch (error) {
               outcome = { status: "blocked", summary: String(error) };
             }

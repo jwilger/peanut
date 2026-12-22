@@ -166,7 +166,13 @@ test("merged release requires registry bytes and provenance bound to that exact 
         total_count: 2,
         workflow_runs: [push, { ...push, path: job.path }],
       },
+      // A subsequent release must not erase evidence of this exact version.
       [root + "releases/latest"]: {
+        target_commitish: source,
+        tag_name: "v0.6.0",
+      },
+      [`${result}:.release-please-manifest.json`]: { ".": "0.5.0" },
+      [root + "releases/tags/v0.5.0"]: {
         target_commitish: result,
         tag_name: "v0.5.0",
       },

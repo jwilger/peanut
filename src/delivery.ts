@@ -87,7 +87,27 @@ const pending = T.Object({
   failed: T.Optional(text),
 });
 export type Pending = Static<typeof pending>;
+const finding = T.Union([
+  T.Literal("missing-rationale-body"),
+  T.Literal("co-author-trailer"),
+]);
+const exception = T.Object({
+  id: text,
+  disposition: T.Literal("closed with noncompliant commit message"),
+  result: oid,
+  base: oid,
+  before: oid,
+  closedAt: T.Number(),
+  findings: T.Array(finding, { minItems: 1 }),
+  agreement: pending,
+});
+type ReleaseException = Static<typeof exception>;
 const stored = T.Array(pending);
+const receipts = T.Array(exception);
+export const findingText = {
+  "missing-rationale-body": "No rationale body",
+  "co-author-trailer": "Prohibited Co-authored-by trailer",
+} satisfies Record<Static<typeof finding>, string>;
 // A trusted project observer, not model-authored evidence. IDs are stable
 // across branch updates; the observer is responsible for assignment ownership.
 const remote = T.Object(
@@ -135,16 +155,27 @@ async function statePath(cwd: string) {
 function unique(rows: { id: string }[]) {
   return new Set(rows.map((r) => r.id)).size === rows.length;
 }
-async function load(path: string) {
+async function readRows(path: string): Promise<unknown> {
   const data = await readFile(path, "utf8").catch(
     (e: NodeJS.ErrnoException) => {
       if (e.code !== "ENOENT") throw e;
       return "[]";
     },
   );
-  const items: unknown = JSON.parse(data);
+  return JSON.parse(data);
+}
+async function load(path: string) {
+  const items = await readRows(path);
   if (!Value.Check(stored, items) || !unique(items))
     throw Error("Invalid Peanut delivery record; inspect before proceeding");
+  return items;
+}
+async function recordedExceptions(path: string) {
+  const items = await readRows(path + ".exceptions");
+  if (!Value.Check(receipts, items) || !unique(items))
+    throw Error(
+      "Invalid Peanut release exception receipts; inspect before proceeding",
+    );
   return items;
 }
 export async function outstanding(cwd: string) {
@@ -153,7 +184,12 @@ export async function outstanding(cwd: string) {
 
 // Keep the lock only for compare-and-replace, never across a check, model
 // call or network read. A stale session cannot retire someone else's update.
-async function replace(cwd: string, prior: Pending[], next: Pending[]) {
+async function replace(
+  cwd: string,
+  prior: Pending[],
+  next: Pending[],
+  closure?: ReleaseException,
+) {
   const path = await statePath(cwd),
     lock = path + ".lock";
   if (!Value.Check(stored, next) || !unique(next))
@@ -162,6 +198,22 @@ async function replace(cwd: string, prior: Pending[], next: Pending[]) {
   try {
     if (JSON.stringify(await load(path)) !== JSON.stringify(prior))
       throw Error("Delivery changed; reconcile again");
+    if (closure) {
+      const exceptions = await recordedExceptions(path);
+      const after = [...exceptions.filter((e) => e.id !== closure.id), closure];
+      if (!Value.Check(receipts, after))
+        throw Error("Invalid release exception");
+      const temp = `${path}.exceptions.${randomUUID()}`;
+      await writeFile(temp, JSON.stringify(after), { flag: "wx", mode: 0o600 });
+      try {
+        await rename(temp, path + ".exceptions");
+      } catch (error) {
+        await unlink(temp);
+        throw error;
+      }
+    }
+    // Publish the receipt before removing the pending row. If interrupted,
+    // the row still takes precedence and the receipt does not suppress it.
     await rename(lock, path);
   } catch (e) {
     await unlink(lock);
@@ -270,6 +322,64 @@ export async function settle(cwd: string, focus: Pending, failure?: string) {
   return next;
 }
 
+export async function releaseMessageFindings(cwd: string, result: string) {
+  const [body, trailers] = (
+    await git(
+      cwd,
+      "show",
+      "-s",
+      "--no-show-signature",
+      "--format=%b%x00%(trailers:only)",
+      result,
+    )
+  ).split("\0");
+  if (trailers === undefined)
+    throw Error("Cannot inspect the release commit message");
+  const findings: Static<typeof finding>[] = [];
+  if (
+    !body.trim() ||
+    body.trim().replace(/\s+/g, " ") === trailers.trim().replace(/\s+/g, " ")
+  )
+    findings.push("missing-rationale-body");
+  if (/^co-authored-by[ \t]*:/im.test(trailers))
+    findings.push("co-author-trailer");
+  return findings;
+}
+
+export async function closeReleaseException(
+  cwd: string,
+  focus: Pending,
+  record: NonNullable<Awaited<ReturnType<typeof evidence>>["record"]>,
+  findings: Static<typeof finding>[],
+) {
+  const items = await current(cwd, focus);
+  if (
+    focus.scope !== "release" ||
+    !focus.patch ||
+    !findings.length ||
+    !record.before ||
+    !record.result
+  )
+    throw Error("No eligible verified release exception");
+  const closure: ReleaseException = {
+    id: focus.id,
+    disposition: "closed with noncompliant commit message",
+    closedAt: Date.now(),
+    result: record.result,
+    before: record.before,
+    base: record.base,
+    findings,
+    agreement: items.find((item) => item.id === focus.id)!,
+  };
+  await replace(
+    cwd,
+    items,
+    items.filter((item) => item.id !== focus.id),
+    closure,
+  );
+  return closure;
+}
+
 async function observe(
   cwd: string,
   command: string | undefined,
@@ -303,7 +413,11 @@ async function observe(
   );
 }
 
-function summary(items: Pending[], facts?: Inventory) {
+function summary(
+  items: Pending[],
+  facts?: Inventory,
+  exceptions: ReleaseException[] = [],
+) {
   const rows =
     facts?.items
       .filter((r) => r.owner !== "other")
@@ -321,6 +435,10 @@ function summary(items: Pending[], facts?: Inventory) {
       : "Local evidence only; remote inventory not established.",
     ...rows.map((row) => JSON.stringify(row)),
     ...items.map((item) => JSON.stringify(item)),
+    ...exceptions.map(
+      (e) =>
+        `${e.id}: ${e.disposition}; ${e.agreement.publication} at ${e.result}; ${e.findings.map((f) => findingText[f]).join("; ")}`,
+    ),
   ].join("\n");
 }
 function match(item: Pending, facts?: Inventory) {
@@ -349,8 +467,32 @@ async function refresh(
   focus?: Pending,
   signal?: AbortSignal,
 ) {
-  const prior = await outstanding(cwd);
-  const facts = await observe(cwd, observer?.(), prior, signal);
+  const path = await statePath(cwd);
+  const prior = await load(path);
+  const exceptions = (await recordedExceptions(path)).filter(
+    (e) => !prior.some((i) => i.id === e.id),
+  );
+  const observed = await observe(cwd, observer?.(), prior, signal);
+  const facts = observed && {
+    ...observed,
+    items: observed.items.filter(
+      (row) =>
+        !exceptions.some(
+          (e) =>
+            row.state === "merged" &&
+            row.id === e.id &&
+            row.result === e.result &&
+            row.before === e.before &&
+            row.base === e.base &&
+            row.target === e.agreement.target &&
+            row.source === e.agreement.source &&
+            row.publication === e.agreement.publication &&
+            row.checked === e.result &&
+            row.accepted === e.result &&
+            row.owner === "assignment",
+        ),
+    ),
+  };
   const published = new Set(
     facts?.items.filter((r) => r.owner === "assignment").map((r) => r.id),
   );
@@ -362,7 +504,12 @@ async function refresh(
   if (next.some((i, n) => i !== prior[n])) await replace(cwd, prior, next);
   const items = focus ? await current(cwd, focus) : next;
   const selected = focus && items.find((i) => i.id === focus.id);
-  return { items, facts, record: selected && match(selected, facts) };
+  return {
+    items,
+    facts,
+    exceptions,
+    record: selected && match(selected, facts),
+  };
 }
 
 export async function inventory(
@@ -371,8 +518,13 @@ export async function inventory(
   focus?: Pending,
   signal?: AbortSignal,
 ) {
-  const { items, facts } = await refresh(cwd, observer, focus, signal);
-  return summary(items, facts);
+  const { items, facts, exceptions } = await refresh(
+    cwd,
+    observer,
+    focus,
+    signal,
+  );
+  return summary(items, facts, exceptions);
 }
 export async function select(
   cwd: string,
@@ -383,7 +535,12 @@ export async function select(
   previous?: Pending,
   signal?: AbortSignal,
 ) {
-  const { items, facts } = await refresh(cwd, observer, previous, signal);
+  const { items, facts, exceptions } = await refresh(
+    cwd,
+    observer,
+    previous,
+    signal,
+  );
   const local = [
     await git(cwd, "worktree", "list", "--porcelain"),
     await git(cwd, "branch", "-vv", "--no-color"),
@@ -400,7 +557,11 @@ export async function select(
     alongside,
     note,
   } = input;
-  if (!id) return { report: summary(items, facts) + "\n" + local };
+  if (!id) return { report: summary(items, facts, exceptions) + "\n" + local };
+  if (exceptions.some((e) => e.id === id))
+    throw Error(
+      "Delivery ID already closed with a recorded policy exception; investigate any changed remote facts before reusing it",
+    );
   const old = items.find((i) => i.id === id),
     row = old ? match(old, facts) : facts?.items.find((i) => i.id === id);
   if (
@@ -520,7 +681,7 @@ export async function select(
   await replace(cwd, items, next);
   return {
     focus,
-    report: `Selected ${id}. ${preview(cwd, head, focus, row)}\n${summary(next, facts)}\n${local}`,
+    report: `Selected ${id}. ${preview(cwd, head, focus, row)}\n${summary(next, facts, exceptions)}\n${local}`,
   };
 }
 

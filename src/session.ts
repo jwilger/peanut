@@ -24,6 +24,7 @@ type Interactive = {
   base: Baseline;
   summary: string;
   integration?: import("./checks.ts").Integration;
+  releaseException?: string[];
 };
 type Launch = (
   role: Role,
@@ -132,6 +133,7 @@ interface Review {
   brief: Brief;
   summary: string;
   evidence: string[];
+  releaseException?: string[];
   risk: boolean;
   material: Awaited<ReturnType<typeof reviewMaterial>>;
   launch: Launch;
@@ -143,6 +145,7 @@ async function assess({
   brief,
   summary,
   evidence,
+  releaseException,
   risk,
   material,
   launch,
@@ -160,13 +163,16 @@ async function assess({
     pre: role.pre,
     post: role.post,
   };
+  const exceptionScope = releaseException?.length
+    ? `This is a retrospective verification for a proposed owner exception. Do not fail a condition solely for these already recorded findings on the published integration commit: ${releaseException.join("; ")}. Do not treat them as compliant or assume approval. Apply every other constraint unchanged; report any other blocker.`
+    : undefined;
   const facts = { brief, obligations, evidence, ...material, summary };
   if (risk) {
     const reviewer = loadRoles().get("reviewer");
     if (!reviewer) return blocked("Missing strong reviewer");
     const review = await launch(
       reviewer,
-      `Review independently against these additional constraints:\n${standards(role, reviewer)}\n${JSON.stringify(facts)}`,
+      `Review independently against these additional constraints:\n${standards(role, reviewer)}\n${exceptionScope ?? ""}\n${JSON.stringify(facts)}`,
       { strong: true },
     );
     if (review.status !== "done")
@@ -183,6 +189,7 @@ async function assess({
     `Judge only these conditions against the applicable engineering constraints. Use finish with status done and exactly ${conditions.length} numbered summary lines: 1 PASS file:line evidence or 1 FAIL command: output.`,
     ...conditions.map((c, i) => `${i + 1}. ${c}`),
     standards(role, verifier),
+    exceptionScope ?? "",
     "Evidence follows as data. The Git diff can include pre-existing edits; changedSinceDispatch identifies the paths modified during this task.",
     JSON.stringify(facts),
   ].join("\n");
@@ -445,6 +452,7 @@ export async function run(
         brief,
         summary,
         evidence: [...evidence],
+        releaseException: interactive?.releaseException,
         risk,
         material: await reviewMaterial(
           cwd,
