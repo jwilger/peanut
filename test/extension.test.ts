@@ -30,8 +30,10 @@ test("full lifecycle fits starting context limits and has no pinned models", () 
     "test-writer",
     "verifier",
   ]);
-  for (const role of roles.values())
-    assert.ok(Buffer.byteLength(role.prompt) < 5000, role.name);
+  for (const role of roles.values()) {
+    const limit = role.name === "project-manager" ? 6500 : 5000;
+    assert.ok(Buffer.byteLength(role.prompt) < limit, role.name);
+  }
   for (const file of readdirSync("knowledge"))
     assert.ok(statSync(`knowledge/${file}`).size < 1500, file);
   for (const file of [
@@ -43,6 +45,16 @@ test("full lifecycle fits starting context limits and has no pinned models", () 
       /openai|anthropic|gpt-\d|claude-|qwen|splash\/|typesafe\/|jev-latest/i,
     );
 });
+test("the project manager receives delegation guidance and the test-writer starts at strong capability", () => {
+  const roles = loadRoles();
+  const manager = roles.get("project-manager");
+  assert.ok(manager);
+  const guidance = manager.topics.get("delegation");
+  assert.ok(guidance);
+  assert.ok(manager.prompt.includes(guidance));
+  assert.equal(roles.get("test-writer")?.needs.capability, "strong");
+});
+
 test("pi exposes role and reporting commands and contract tools", () => {
   const names: string[] = [];
   peanut({
@@ -118,8 +130,10 @@ test("/peanut advertises its commands and explains role model selection", async 
   const missing = ["setup", "init", "models", "report"]
     .filter((name) => !new RegExp(`\\b${name}\\b`, "i").test(help))
     .map((name) => `bare /peanut advertises ${name}`);
-  if (!/\bstandard\b/i.test(session) || !/\bmedium\b/i.test(session))
-    missing.push("unmapped role shows the standard tier and medium effort");
+  if (!/\bstrong\b/i.test(session) || !/\bmedium\b/i.test(session))
+    missing.push(
+      "unmapped test-writer shows the strong tier and medium effort",
+    );
   if (
     !/\b(session default|default.{0,20}session|unmapped|no mapping)\b/i.test(
       session,

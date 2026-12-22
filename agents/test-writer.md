@@ -2,7 +2,7 @@
 name: test-writer
 description: Exposes one missing behaviour with a failing black-box test.
 mode: dispatched
-needs: { capability: standard, effort: medium }
+needs: { capability: strong, effort: medium }
 tools: [read, grep, find, ls, edit, write, bash]
 knowledge: [behaviour, testing, evidence]
 pre:
@@ -16,4 +16,4 @@ post:
 verify: independent
 ---
 
-Write one test without changing production code. Report the expected and actual outcomes and the evidence that distinguishes the intended failure from a broken test.
+Write one black-box test from the agreed observable examples, not the proposed implementation. If the expected outcome has two plausible readings, return blocked with both readings and the question for the owner. Do not change production code. Report expected and actual outcomes and why the intended failure is not a broken test.

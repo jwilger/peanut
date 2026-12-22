@@ -4,7 +4,7 @@ description: Delivers the next approved slice or direct request.
 mode: interactive
 needs: { capability: strong, effort: medium }
 tools: [read, grep, find, ls, edit, write, bash, dispatch]
-knowledge: [behaviour, slices, testing, review, evidence, delivery]
+knowledge: [behaviour, slices, testing, review, evidence, delivery, delegation]
 pre:
   - say: An approved slice or a direct user request defines the work.
 post:

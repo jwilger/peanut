@@ -124,6 +124,46 @@ of this gain at a fraction of the cost". [study, abstract only]
 - Fresh context is a real benefit of sub-agents. Long resumed sessions are costly
   (see section 5).
 
+### Follow-up: choosing what to delegate (2026-12-22)
+
+**Implementation handoffs.** Peanut's [one-handoff pilot](../../eval/engineering-slice.md)
+used 31% more tokens and 55% more wall time for equally correct results. This was
+one serial same-model pair using a test-only primitive, not native `dispatch`.
+In [Ten Replayed Issues](https://stephens.page/blog/maker-checker-tdd-ten-issue-adoption-study/),
+a multi-role TDD pipeline won two comparisons, lost three and tied five against
+a single agent plus review. Median cost was 10.4× and median time was 6.4× the
+baseline's, but independent tests exposed defects in two baseline patches. The
+study compares whole workflows, not the marginal cost of one test dispatch.
+[pilot; report, preregistered paired comparison on ten PHP issues]
+
+**Independent tests and fault detection.** [Konstantinou et al.](https://arxiv.org/html/2607.05139#S6.SS3)
+found about 25% detection when tests were generated from the task description in
+a fresh context versus 14% when generated after writing faulty code in the same
+conversation. The study used selected faulty Python solutions, and a detecting
+test had to pass against the reference. In [Sion and April](https://arxiv.org/html/2610.28667#S6.T4),
+11 of 46 seeded faults across three small services favored a same-model
+fresh-context verifier over the builder's own tests, one favored the builder
+and 34 tied. The verifier also differed in procedure, including a spec-first
+phase. Neither study isolates the effect of a fresh session by itself or
+establishes a gain in real delivery success. [studies, preprints]
+
+**Test quality can change the sign of the effect.** In
+[ExecCritic](https://arxiv.org/html/2609.09133#S5.F5), with the same base Repair
+model on SWE-bench Verified, the no-test baseline resolved 61.2% of issues;
+separate base-model tests yielded 57.3% and stronger-model tests 65.3%. The test
+arms could perform extra repair rounds, so this was not compute-matched. The
+result motivates a strong test-writer default, not a claim that tier alone makes
+tests useful or that the net benefit transfers to Peanut. [study, preprint]
+
+**Decision:** Give the manager [evidence and contrasting examples](../../knowledge/delegation.md)
+without mandating a dispatch. An independent test can replace the manager's own
+test-writing when a consequential behavior is clear but easy to misread; ask the
+owner when the expected result itself is unresolved. A test-writer shares the
+checkout, so plan the pass before relevant production edits if it should not see
+the patch. Keep ordinary checks and risk-proportionate review. During normal use,
+look for useful ambiguities and defects surfaced, rework and total assignment
+cost, including retries; dispatch count alone does not establish improvement.
+
 ## 3. How much to instruct
 
 **Anthropic, context engineering.** Aim for "the minimal set of information that
