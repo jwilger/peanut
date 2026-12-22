@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.0](https://github.com/jwilger/peanut/compare/v0.6.1...v1.0.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **delivery:** leave delivery state with the forge
+
+### Features
+
+* **delivery:** close verified releases with a policy exception ([fe11ce5](https://github.com/jwilger/peanut/commit/fe11ce5cb48eaf7d596b241cc8d76df87d4a2b93))
+
+
+### Code Refactoring
+
+* **delivery:** leave delivery state with the forge ([77d8d4f](https://github.com/jwilger/peanut/commit/77d8d4f3d39ba50c794996d1dfdca2831a98a9dd))
+
 ## [0.6.1](https://github.com/jwilger/peanut/compare/v0.6.0...v0.6.1) (2026-12-22)
 
 
