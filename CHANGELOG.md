@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/jwilger/peanut/compare/v0.6.0...v0.6.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **delivery:** allow trusted checkout-local observers ([4833a80](https://github.com/jwilger/peanut/commit/4833a80165f1ce0bf8b64727474fe43a2f009dc6))
+
 ## [0.6.0](https://github.com/jwilger/peanut/compare/v0.5.0...v0.6.0) (2026-12-21)
 
 
