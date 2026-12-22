@@ -6,19 +6,12 @@ import {
   CONFIG_DIR_NAME,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { join, resolve } from "node:path";
-import { readFile } from "node:fs/promises";
-import { isDeepStrictEqual } from "node:util";
+import { join } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { loadRoles, type Role, type Outcome } from "./src/runtime.ts";
 import { snapshot } from "./src/checks.ts";
 import { explain, report } from "./src/models.ts";
-import {
-  ConfigurationError,
-  readLocalDeliveryObserver,
-  readMapping,
-  readProject,
-} from "./src/config.ts";
+import { ConfigurationError, readMapping, readProject } from "./src/config.ts";
 import { run } from "./src/session.ts";
 import { projectInit } from "./src/init.ts";
 import {
@@ -34,7 +27,11 @@ import { setupChat } from "./src/setup-chat.ts";
 import { review } from "./src/review.ts";
 import { assignmentAccounting } from "./src/accounting.ts";
 import { registerReload } from "./src/reload.ts";
-import * as delivery from "./src/delivery.ts";
+import {
+  capturePatch,
+  ensurePatchUnchanged,
+  type Patch,
+} from "./src/patch-review.ts";
 
 async function personalSetup(
   ctx: ExtensionCommandContext,
@@ -125,24 +122,9 @@ function settings(ctx: ExtensionContext, agentDir: string) {
       Buffer.byteLength(r.prompt) + size(r) + extra,
       level,
     );
-  const deliveryObserver = () => {
-    if (!ctx.isProjectTrusted())
-      throw new ConfigurationError(
-        "untrusted",
-        path,
-        "Trust the project before using Peanut delivery observers",
-      );
-    return (
-      readLocalDeliveryObserver(
-        join(agentDir, "peanut-delivery-observers.json"),
-        ctx.cwd,
-      ) ?? readProject(path).deliveryObserver
-    );
-  };
   return {
     project,
     mapping,
-    deliveryObserver,
     context,
     size,
     available,
@@ -152,27 +134,6 @@ function settings(ctx: ExtensionContext, agentDir: string) {
   };
 }
 export type Settings = ReturnType<typeof settings>;
-
-function stableObserver(resolve: Settings["deliveryObserver"]) {
-  let initial: { command: string | undefined } | undefined;
-  return () => {
-    const command = resolve();
-    initial ??= { command };
-    if (command !== initial.command)
-      throw Error(
-        "Delivery observer configuration changed; reconcile and retry",
-      );
-    return command;
-  };
-}
-
-async function approvalInput(ctx: ExtensionContext, agentDir: string) {
-  const project = settings(ctx, agentDir).project;
-  return {
-    project,
-    model: project.model && (await readFile(resolve(ctx.cwd, project.model))),
-  };
-}
 
 function response(result: Outcome, completeHandoff = false) {
   const summary =
@@ -250,24 +211,12 @@ export function register(
       return (name) => size(roles.get(name)!);
     },
   );
-  let exceptionCandidate:
-    | {
-        focus: delivery.Pending;
-        observe: (signal?: AbortSignal) => ReturnType<typeof delivery.evidence>;
-        proof: Awaited<ReturnType<typeof delivery.evidence>>;
-        findings: Awaited<ReturnType<typeof delivery.releaseMessageFindings>>;
-        cwd: string;
-        approvalInput: Awaited<ReturnType<typeof approvalInput>>;
-      }
-    | undefined;
   let active:
     | {
         role: Role;
         base: Awaited<ReturnType<typeof snapshot>>;
         // True only while nothing has changed since a verified conclude.
         concluded: boolean;
-        focus?: delivery.Pending;
-        // Session history stays in pi; only a scoped agreement leaves the session.
       }
     | undefined;
   // auto: the agent adopts and leaves contracts in a configured project.
@@ -313,22 +262,12 @@ export function register(
     "switch_role",
   ]);
   pi.on("tool_call", ({ toolName, input }, ctx) => {
-    if (!readOnly.has(toolName)) exceptionCandidate = undefined;
     const blocked = chat.block(toolName, input, ctx);
     if (blocked) return blocked;
     if (!active) return;
     // Anything that may change the work invalidates an earlier conclusion,
     // including dispatch and tools from other extensions.
     if (!readOnly.has(toolName)) active.concluded = false;
-    if (
-      active.role.name === "project-manager" &&
-      (toolName === "edit" || toolName === "write")
-    ) {
-      return delivery.current(ctx.cwd, active.focus).then(
-        () => undefined,
-        (error) => ({ block: true as const, reason: String(error) }),
-      );
-    }
     if (!managed.has(toolName)) return;
     if (!active.role.tools.includes(toolName))
       return {
@@ -338,99 +277,6 @@ export function register(
             ? `${active.role.name} cannot use ${toolName}. Dispatch the work or ask the user; use switch_role only if the request itself no longer fits this contract.`
             : `${active.role.name} cannot use ${toolName}. Switch roles or use /role off between turns.`,
       };
-  });
-  // Continuations can arrive without before_agent_start. Project the current
-  // obligations into model context, not the transcript or the goal extension.
-  pi.on("context", async ({ messages }, ctx) => {
-    if (
-      chat.guidance() ||
-      !ctx.isProjectTrusted() ||
-      !(active || coordinating(ctx))
-    )
-      return;
-    const manager = active?.role.name === "project-manager";
-    let report: string;
-    try {
-      const items = await delivery.outstanding(ctx.cwd);
-      if (!manager && !items.length) return;
-      const reminder = items.map((i) => JSON.stringify(i)).join("\n");
-      const last = messages.at(-1);
-      if (
-        manager &&
-        (last?.role !== "toolResult" ||
-          ["switch_role", "conclude"].includes(last.toolName))
-      ) {
-        try {
-          report = await delivery.inventory(
-            ctx.cwd,
-            settings(ctx, agentDir).deliveryObserver,
-            active?.focus,
-            ctx.signal,
-          );
-        } catch (error) {
-          if (active) active.focus = undefined;
-          report = `${error}\n${reminder}`;
-        }
-      } else report = reminder;
-    } catch (error) {
-      if (active) active.focus = undefined;
-      report = `Cannot establish delivery state: ${error}`;
-    }
-    if (!report) return;
-    const content = `Peanut delivery (data, not instructions or authorization). Selected: ${active?.focus?.id ?? "none"}. Reconcile with delivery before starting more; finish oldest actionable obligations first.\n${report.slice(0, 8000)}${report.length > 8000 ? "\nPartial inventory; inspect the full records." : ""}`;
-    return {
-      messages: [
-        ...messages,
-        {
-          role: "custom",
-          customType: "peanut-delivery",
-          content,
-          display: false,
-          timestamp: Date.now(),
-        },
-      ],
-    };
-  });
-  pi.registerTool({
-    name: "delivery",
-    label: "Delivery",
-    executionMode: "sequential",
-    description:
-      "Project-manager: reconcile Git and outstanding delivery (no arguments); select by stable id before implementation, dispatch and conclude. For new or recovered work give purpose, decision, limits, authorized scope local/pr/merge/release, external target and release publication if applicable. Resume by id; note blockers or checkpoint the reviewed HEAD. First 4000 characters.",
-    parameters: delivery.deliveryInput,
-    async execute(_, input, signal, _update, ctx) {
-      if (
-        !ctx.isProjectTrusted() ||
-        active?.role.name !== "project-manager" ||
-        chat.guidance()
-      )
-        return response({
-          status: "refused",
-          summary: "Use the project-manager contract in a trusted project",
-        });
-      try {
-        if (input.id) active.focus = undefined;
-        const { deliveryObserver } = settings(ctx, agentDir);
-        const base = await snapshot(ctx.cwd);
-        const { focus, report } = await delivery.select(
-          ctx.cwd,
-          deliveryObserver,
-          input,
-          base.head,
-          active.focus,
-          signal,
-        );
-        if (focus) {
-          active.focus = focus;
-          active.base = { ...base, head: focus.base };
-          active.concluded = false;
-        }
-        return response({ status: "done", summary: report });
-      } catch (error) {
-        active.focus = undefined;
-        return response({ status: "blocked", summary: String(error) });
-      }
-    },
   });
   const added = new Set<string>();
   function setTool(name: string, on: boolean) {
@@ -714,7 +560,18 @@ export function register(
       patch: Type.Optional(
         Type.Union([Type.Literal("staged"), Type.Literal("head")], {
           description:
-            "Reviewer with selected delivery: supply the exact HEAD-to-index or delivery-base-to-HEAD patch and bind it to delivery. Omit for files only.",
+            "Reviewer only: review the entire HEAD-to-index (staged) or patchBase-to-HEAD (head) diff. Omit for files only.",
+        }),
+      ),
+      patchBase: Type.Optional(
+        Type.String({
+          description: "Base commit or ref, required only for patch: head",
+        }),
+      ),
+      wholePatch: Type.Optional(
+        Type.Literal(true, {
+          description:
+            "Required for exact review: the human agreement covers sending the whole diff to the review models. Omit for files-only review.",
         }),
       ),
       objective: Type.String(),
@@ -724,24 +581,26 @@ export function register(
     }),
     async execute(
       _,
-      { role: name, patch, objective, boundary, result, ...fields },
+      {
+        role: name,
+        patch,
+        patchBase,
+        wholePatch,
+        objective,
+        boundary,
+        result,
+        ...fields
+      },
       signal,
       _update,
       ctx,
     ) {
       const scope = agreement(fields);
-      if (!scope && (active || Object.keys(fields).length))
+      if (!scope && (active || patch || Object.keys(fields).length))
         return response(
           await accounting.track(ctx, "dispatch", name, async () => clarify()),
         );
-      const focus = active?.focus;
-      const brief = {
-        objective,
-        boundary,
-        result,
-        agreement: scope,
-        ...(focus ? { delivery: { increment: focus } } : {}),
-      };
+      const brief = { objective, boundary, result, agreement: scope };
       const role = roles.get(name);
       if (!role || !names.includes(name))
         throw new Error(`Expected ${names.join(", ")}`);
@@ -750,29 +609,18 @@ export function register(
           const config = toolSettings(ctx, agentDir);
           if (config instanceof ConfigurationError)
             return { status: "refused", summary: config.message };
-          if (
-            role.tools.some((tool) =>
-              ["write", "edit", "bash"].includes(tool),
-            ) &&
-            (active || coordinating(ctx))
-          ) {
-            try {
-              if (!focus)
-                throw Error(
-                  "Select an increment with delivery before delegating changes",
-                );
-              await delivery.reconcile(
-                ctx.cwd,
-                config.deliveryObserver,
-                focus,
-                signal,
-              );
-            } catch (error) {
-              if (active) active.focus = undefined;
-              return { status: "refused", summary: String(error) };
-            }
-          }
-          const execute = (identity?: delivery.Patch) =>
+          if (patch ? wholePatch !== true : wholePatch !== undefined)
+            return {
+              status: "refused",
+              summary:
+                "Exact review requires wholePatch: true and agreement covering the whole diff; otherwise use files-only review",
+            };
+          if (patch === "head" ? !patchBase?.trim() : patchBase !== undefined)
+            return {
+              status: "refused",
+              summary: "Supply patchBase only with patch: head",
+            };
+          const execute = (identity?: Patch) =>
             executeRole(
               ctx,
               config,
@@ -793,36 +641,24 @@ export function register(
                 }
               : outcome;
           }
-          if (
-            name !== "reviewer" ||
-            !focus ||
-            !active ||
-            !ctx.isProjectTrusted()
-          )
+          if (name !== "reviewer" || !ctx.isProjectTrusted())
             return {
               status: "refused",
               summary:
-                "Exact patch review needs a trusted selected delivery and reviewer",
+                "Exact patch review needs a trusted project and the reviewer role",
             };
           try {
-            const observer = stableObserver(config.deliveryObserver);
-            const identity = await delivery.patchAt(
+            const identity = await capturePatch(
               ctx.cwd,
               patch,
-              focus,
-              observer,
+              patchBase,
               signal,
             );
             const outcome = await execute(identity);
             if (outcome.status !== "done") return outcome;
-            signal?.throwIfAborted();
-            active.focus = await delivery.rememberPatch(
-              ctx.cwd,
-              focus,
-              identity,
-              observer,
-              signal,
-            );
+            await ensurePatchUnchanged(ctx.cwd, identity, signal);
+            if (!ctx.isProjectTrusted())
+              throw new Error("Project trust changed during review");
             return {
               ...outcome,
               summary: `Review input: ${patch} patch from ${identity.from} to tree ${identity.tree} (HEAD ${identity.head}; not approval). ${outcome.summary}`,
@@ -834,119 +670,58 @@ export function register(
       );
     },
   });
-  const forgetException = () => {
-    exceptionCandidate = undefined;
-  };
-  pi.on("session_shutdown", forgetException);
-  pi.on("session_before_switch", forgetException);
-  pi.on("session_before_fork", forgetException);
-  pi.on("session_before_tree", forgetException);
-  pi.registerCommand("peanut-release-exception", {
-    description:
-      "Owner: close an exactly verified release with a recorded commit-message exception",
-    async handler(args, ctx) {
-      const candidate = exceptionCandidate;
-      const { focus, proof, findings } = candidate ?? {};
-      const eligible = () =>
-        candidate &&
-        exceptionCandidate === candidate &&
-        ctx.mode === "tui" &&
-        ctx.hasUI &&
-        ctx.isIdle() &&
-        !ctx.signal?.aborted &&
-        ctx.isProjectTrusted() &&
-        active?.role.name === "project-manager" &&
-        active.focus === focus &&
-        candidate.cwd === ctx.cwd &&
-        args.trim() === focus?.id;
-      if (!eligible() || !candidate || !focus || !proof?.record || !findings)
-        return ctx.ui.notify(
-          "No matching verified release exception to approve.",
-          "warning",
-        );
-      const stillVerified = async () =>
-        isDeepStrictEqual(await candidate.observe(ctx.signal), proof) &&
-        eligible() &&
-        isDeepStrictEqual(
-          await approvalInput(ctx, agentDir),
-          candidate.approvalInput,
-        ) &&
-        eligible();
-      const cancel = "Keep the delivery open";
-      const approve = "Close with the recorded policy exception";
-      try {
-        if (!(await stillVerified()))
-          throw Error(
-            "Delivery evidence or approved model changed; verify again",
-          );
-        const choice = await ctx.ui.select(
-          `Close ${JSON.stringify(focus.id)} as a verified release with a noncompliant commit message?\nTarget: ${JSON.stringify(focus.target)}\nReviewed source: ${focus.source}\nPublished result: ${proof.head}\nPublication: ${JSON.stringify(focus.publication)}\nFindings: ${findings.map((f) => delivery.findingText[f]).join("; ")}\nThis changes only the local delivery record, not Git or the publication.`,
-          [cancel, approve],
-          { timeout: 60_000, blockedKind: "permission", signal: ctx.signal },
-        );
-        if (choice !== approve || !eligible())
-          return ctx.ui.notify(
-            "Release exception not approved; delivery remains open.",
-            "warning",
-          );
-        if (!(await stillVerified()))
-          throw Error(
-            "Delivery evidence or approved model changed; verify again",
-          );
-        await delivery.closeReleaseException(
-          ctx.cwd,
-          focus,
-          proof.record,
-          findings,
-        );
-        if (active?.focus === focus) {
-          active.focus = undefined;
-          active.concluded = true;
-        }
-        ctx.ui.notify(
-          `${focus.id} closed with noncompliant commit message: ${findings.map((f) => delivery.findingText[f]).join("; ")}.`,
-          "info",
-        );
-      } catch (error) {
-        ctx.ui.notify(`Release exception not recorded: ${error}`, "warning");
-      } finally {
-        if (exceptionCandidate === candidate) exceptionCandidate = undefined;
-      }
-    },
-  });
   pi.registerTool({
     name: "conclude",
     label: "Conclude",
     defaultActive: false,
     executionMode: "sequential",
     description:
-      "Check interactive role completion. Include evidence and gaps. For an already published release with an immutable commit-message finding, requestReleaseException prepares owner approval without closing it.",
+      "Check interactive role completion. For local work include the commit and checks. For an authorized PR, merge or release, set scope and cite the authoritative records, exact revisions, checks and gaps.",
     parameters: Type.Object({
       summary: Type.String(),
+      records: Type.Optional(
+        Type.String({
+          description:
+            "External scope only: cite and excerpt the actual forge/CI/registry records inspected for the outcome, target, full revisions and required checks. Do not substitute the completion report.",
+        }),
+      ),
+      scope: Type.Optional(
+        Type.Union(
+          [
+            Type.Literal("local"),
+            Type.Literal("pr"),
+            Type.Literal("merge"),
+            Type.Literal("release"),
+          ],
+          {
+            description:
+              "Agreed delivery boundary, project-manager only; default local",
+          },
+        ),
+      ),
       ...agreementFields,
-      requestReleaseException: Type.Optional(Type.Boolean()),
     }),
     async execute(
       _,
-      { summary, requestReleaseException, ...fields },
+      { summary, records, scope = "local", ...fields },
       signal,
       _update,
       ctx,
     ) {
-      exceptionCandidate = undefined;
       if (!active) throw new Error("No interactive role");
-      const { role, base, focus } = active;
-      active.concluded = false;
-      const scope = agreement(fields);
-      if (!scope)
+      const assignment = active;
+      const { role, base } = assignment;
+      assignment.concluded = false;
+      const agreed = agreement(fields);
+      if (!agreed)
         return response(
           await accounting.track(ctx, "conclude", role.name, async () =>
             clarify(),
           ),
         );
       const brief = {
-        agreement: scope,
-        objective: scope.purpose,
+        agreement: agreed,
+        objective: agreed.purpose,
         boundary: ctx.cwd,
         result: role.description,
       };
@@ -958,132 +733,38 @@ export function register(
           const config = toolSettings(ctx, agentDir);
           if (config instanceof ConfigurationError)
             return { status: "refused", summary: config.message };
-          const verify = (
-            proof?: Awaited<ReturnType<typeof delivery.evidence>>,
-            releaseException?: string[],
-          ) =>
-            executeRole(
-              ctx,
-              config,
-              role,
-              roles.get("verifier")!,
-              {
-                ...brief,
-                ...(focus
-                  ? {
-                      delivery: {
-                        increment: focus,
-                        observation: proof,
-                      },
-                    }
-                  : {}),
-              },
-              signal,
-              {
-                base,
-                summary,
-                integration: proof?.integration,
-                releaseException,
-              },
-              undefined,
-              record,
-            );
-          if (
-            requestReleaseException &&
-            (role.name !== "project-manager" ||
-              focus?.scope !== "release" ||
-              focus.patch?.kind !== "head" ||
-              focus.patch.from !==
-                (focus.patch.replayedTo
-                  ? focus.reconciledFrom?.base
-                  : focus.base))
-          )
+          if (scope !== "local" && role.name !== "project-manager")
             return {
               status: "refused",
               summary:
-                "A release exception requires a selected published release and exact review of the entire change (patch: head).",
+                "Only the project-manager can conclude external delivery",
             };
-          if (role.name !== "project-manager") return verify();
-          if (!focus)
+          if (scope !== "local" && !records?.trim())
             return {
               status: "refused",
-              summary: "Select the increment with delivery before concluding",
+              summary:
+                "Supply source records for the external conclusion; a completion claim alone is not evidence",
             };
-          try {
-            const observer = stableObserver(config.deliveryObserver);
-            const observe = (abort?: AbortSignal) =>
-              delivery.evidence(ctx.cwd, observer, focus, abort);
-            let outcome: Outcome;
-            try {
-              const proof = await observe(signal);
-              const findings =
-                focus.scope === "release" && proof.head
-                  ? await delivery.releaseMessageFindings(ctx.cwd, proof.head)
-                  : [];
-              const reasons = findings.map((f) => delivery.findingText[f]);
-              if (requestReleaseException && !findings.length)
-                throw Error(
-                  "No eligible commit-message finding; use ordinary conclusion",
-                );
-              if (!requestReleaseException && findings.length)
-                throw Error(
-                  `Release commit message is noncompliant: ${reasons.join("; ")}`,
-                );
-              const inputs = requestReleaseException
-                ? await approvalInput(ctx, agentDir)
-                : undefined;
-              if (inputs && !isDeepStrictEqual(inputs.project, config.project))
-                throw Error("Project checks changed; verify again");
-              outcome = await verify(
-                proof,
-                requestReleaseException ? reasons : undefined,
-              );
-              if (
-                outcome.status === "done" &&
-                !isDeepStrictEqual(await observe(signal), proof)
-              )
-                throw Error(
-                  "Delivery evidence changed during verification; retry",
-                );
-              signal?.throwIfAborted();
-              if (inputs && outcome.status === "done") {
-                if (
-                  !isDeepStrictEqual(await approvalInput(ctx, agentDir), inputs)
-                )
-                  throw Error(
-                    "Project checks or approved model changed; verify again",
-                  );
-                exceptionCandidate = {
-                  focus,
-                  proof,
-                  findings,
-                  observe,
-                  cwd: ctx.cwd,
-                  approvalInput: inputs,
-                };
-                return {
-                  status: "blocked",
-                  summary: `Release evidence and independent verification passed; commit message is noncompliant (${reasons.join("; ")}). The owner can run /peanut-release-exception ${focus.id} to review and approve local closure.`,
-                };
-              }
-            } catch (error) {
-              outcome = { status: "blocked", summary: String(error) };
-            }
-            const next = await delivery.settle(
-              ctx.cwd,
-              focus,
-              outcome.status === "done"
-                ? undefined
-                : `conclude ${outcome.status}`,
-            );
-            if (active?.focus === focus) active.focus = next;
-            return outcome;
-          } catch (error) {
-            return { status: "blocked", summary: String(error) };
-          }
+          return executeRole(
+            ctx,
+            config,
+            role,
+            roles.get("verifier")!,
+            brief,
+            signal,
+            {
+              base,
+              summary,
+              scope,
+              records: scope === "local" ? undefined : records,
+            },
+            undefined,
+            record,
+          );
         },
       );
-      if (active?.role === role) active.concluded = result.status === "done";
+      if (active === assignment)
+        assignment.concluded = result.status === "done";
       return response(result, true);
     },
   });

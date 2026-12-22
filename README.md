@@ -106,7 +106,16 @@ pi can only switch on its own when Peanut's `switch_role` and `conclude` tools
 are available. A `--tools` list that omits them leaves `/role` as the only way
 to adopt a contract.
 
-The project-manager uses `delivery` to reconcile and select unfinished work. Include it in SDK and CLI tool allowlists. It remembers open obligations across linked worktrees and restarts, prioritizes finishing over starting, and requires a reason for adding parallel work. Local delivery needs only Git and the usual project checks. External delivery needs a trusted read-only `deliveryObserver` command and your separate authorization. See [delivery, recovery and the observer contract](docs/delivery.md).
+Local `conclude` runs the configured checks and requires a new commit. For an
+explicitly authorized PR, merge or release, the manager specifies `scope: "pr"`,
+`"merge"` or `"release"` and cites and excerpts the current forge or registry
+records for the exact revisions. Peanut assesses the supplied evidence; it doesn't poll or track external
+state, and the local checkout need not match the delivered revision.
+
+**Upgrading from the delivery-observer pilot:** Remove `deliveryObserver` from
+project configuration and `delivery` from any tool allowlist. Old observer
+registrations and delivery records are no longer read; there is nothing to
+migrate. Check outstanding work in Git and your forge.
 
 For a small, already-approved repair you can handle in one session, start with
 plain pi (`/role off`). Peanut's `/peanut report start` and
@@ -140,11 +149,17 @@ perspective. A mode switch isn't approval to proceed. See the
   extensions. Peanut does not control compaction; for bili 0.1.219, manual
   `/compact` is outside its automatic cancellation hook.
 - You can ask pi to use `dispatch` with a role, objective, boundary and expected
-  result. Under coordination, writing roles need a selected delivery; investigation
-  and review need no such selection. Available workers: `test-writer`,
+  result. Available workers: `test-writer`,
   `implementer`, `reviewer`, `investigator`, `deliverer`. The `verifier` runs
   automatically in a separate read-only process. Don't ask read-only agents
   to run shell commands; include relevant command evidence in the brief.
+- For exact review in a trusted project, dispatch `reviewer` with `patch: "staged"`
+  for HEAD to the index, or `patch: "head"` with `patchBase` naming an ancestor
+  commit or ref for the committed diff. Set `wholePatch: true` only if the human
+  agreed to send that entire diff to the review models. Peanut sends the same
+  pinned diff to reviewer and verifier, or fails
+  rather than truncating it. Omit `patch` for files-only review. A result
+  identifies the input; it is not approval or proof of delivery.
 - `/peanut report` groups attempts by starting role, model and thinking level.
   Compare similar work at the same effort. Try another model via a personal
   override and collect at least three dispatches per variant. Peanut suggests

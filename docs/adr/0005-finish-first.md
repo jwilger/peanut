@@ -1,5 +1,7 @@
 # Remember delivery obligations, not a schedule
 
+Superseded by [ADR 7](0007-forge-owned-delivery.md) for delivery state, selection and verification. The finish-first preference remains guidance, not a workflow gate.
+
 ## Context and Problem Statement
 
 A manager held integration for a release credential, accumulated seven approved PRs and started an eighth feature. A current-branch requirement made each merge capable of invalidating other checks and reviews. An ancestry-only check rejected a squash. Neither failed conclusions nor pending merges were carried reliably into subsequent decisions. Approval, successful tests and a finished child are not delivery.
@@ -16,4 +18,4 @@ Choose the third option. Keep only pending records in the Git common directory. 
 
 The manager should advance the oldest actionable change first. A merge queue, blocked review or stacked dependency can change that choice. A preserved release revision need not prevent another authorized integration. The human owns scope, overrides, targets and external actions. No model can certify its own authority by filling in a field.
 
-This costs an explicit selection, repository-local coordination and a project-specific evidence source for external delivery. It does not coordinate separate clones, classify arbitrary shell commands, or run background merges. See [the observer contract and recovery procedure](../delivery.md). Confirm with the continuation, recovery, scoped verification and Git history cases in `test/delivery.test.ts` and `test/checks.test.ts`. Revisit if real assignments still lose obligations, adapters become a barrier to safe delivery, or policy differences cannot be addressed by better evidence and judgment.
+This costs an explicit selection, repository-local coordination and a project-specific evidence source for external delivery. It does not coordinate separate clones, classify arbitrary shell commands, or run background merges. The former observer contract and recovery procedure are in the Git history of `docs/delivery.md`. The pilot used continuation, recovery, scoped verification and Git history cases in the historical `test/delivery.test.ts` and `test/checks.test.ts`. Revisit if real assignments still lose obligations, adapters become a barrier to safe delivery, or policy differences cannot be addressed by better evidence and judgment.

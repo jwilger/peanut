@@ -40,6 +40,22 @@ export async function head(cwd: string) {
   }
 }
 
+export async function checkedHead(cwd: string, base: string | null) {
+  const revision = await head(cwd);
+  if (!revision || revision === base) throw new Error("No new commit");
+  const tracked = await git(
+    cwd,
+    "status",
+    "--porcelain",
+    "--untracked-files=no",
+  );
+  if (tracked)
+    throw new Error(
+      "Tracked changes differ from HEAD; check the committed revision in a clean checkout",
+    );
+  return revision;
+}
+
 async function fingerprint(path: string) {
   const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
@@ -239,45 +255,11 @@ async function approval(path: string, names: string[]): Promise<Result> {
     : { ok: true, evidence: `Approved: ${names.join(", ")}` };
 }
 
-export type Integration = { source: string; before: string; result: string };
-
-// The observer identifies the actual target update. Git independently proves
-// that it contains the reviewed change, including concurrent target edits.
-async function integrated(
-  cwd: string,
-  base: string | null,
-  current: string,
-  proof: Integration,
-): Promise<Result> {
-  const { source, before, result } = proof;
-  if (
-    current !== result ||
-    ![source, before, result].every((id) =>
-      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id),
-    )
-  )
-    return fail("Check out the exact integration result before verifying");
-  if (base) await git(cwd, "merge-base", "--is-ancestor", base, source);
-  await git(cwd, "merge-base", "--is-ancestor", before, result);
-  const expected = (
-    await git(cwd, "merge-tree", "--write-tree", before, source)
-  ).trim();
-  const tree = async (id: string) =>
-    (await git(cwd, "rev-parse", `${id}^{tree}`)).trim();
-  if (expected !== (await tree(result)) || expected === (await tree(before)))
-    return fail("Integration does not deliver the reviewed change");
-  return {
-    ok: true,
-    evidence: `${source} integrated into ${before} as ${result}`,
-  };
-}
-
 export async function check(
   cwd: string,
   baseline: Awaited<ReturnType<typeof snapshot>>,
   config: Project,
   spec: Check,
-  integration?: Integration,
 ): Promise<Result> {
   try {
     if ("run" in spec) {
@@ -310,8 +292,6 @@ export async function check(
           : { ok: true, evidence: "Clean working tree" };
       }
       const current = await head(cwd);
-      if (current && integration)
-        return await integrated(cwd, baseline.head, current, integration);
       if (!current || current === baseline.head) return fail("No new commit");
       if (baseline.head)
         await git(cwd, "merge-base", "--is-ancestor", baseline.head, current);

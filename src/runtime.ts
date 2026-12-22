@@ -102,11 +102,7 @@ export type Brief = {
   boundary: string;
   result: string;
   agreement?: Agreement;
-  patch?: import("./delivery.ts").Patch;
-  delivery?: {
-    increment: import("./delivery.ts").Pending;
-    observation?: unknown;
-  };
+  patch?: import("./patch-review.ts").Patch;
 };
 export type Outcome = {
   status: "done" | "blocked" | "refused" | "failed";

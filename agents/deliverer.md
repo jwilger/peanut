@@ -19,4 +19,4 @@ post:
 verify: independent
 ---
 
-Advance only the assigned increment. Reconcile its branch, PR, reviews, blockers and target before acting. Reuse a suitable commit. Report identities, revisions, confirmed effects, checks and outstanding work. A delegated success does not settle the manager's delivery obligation. If blocked, return the smallest intervention needed, not a substitute feature.
+Advance only the assigned increment. Reconcile its branch, PR, reviews, blockers and target before acting. Reuse a suitable commit. Report identities, revisions, confirmed effects, checks and outstanding work. A delegated success does not replace the manager's independent conclusion. If blocked, return the smallest intervention needed, not a substitute feature.

@@ -60,7 +60,8 @@ Merging the release PR can create a GitHub release and **publish to npm**.
 The workflow checks the exact commit, latest release tag and version, then
 verifies its own Nix archive and publishes with OIDC and provenance. Verify
 both main runs, `npm view pi-peanut@X.Y.Z dist --json`, and the published bytes
-and provenance against the tag and checked revision. See the [project observer](delivery.md#this-repositorys-observer).
+and provenance against the tag and checked revision. Cite those records in the
+release handoff; Peanut does not track releases separately.
 
 If the release was created but publication failed, inspect GitHub and npm
 before retrying. Fix the cause and prefer `gh run rerun RUN_ID --failed` on

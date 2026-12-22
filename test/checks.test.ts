@@ -121,41 +121,6 @@ test("clean is absolute; commit requires a new commit, including on unborn branc
   assert.equal((await next({ git: "commit" })).ok, true);
 });
 
-test("a verified integration can replace ancestry only for the exact reviewed change", async (t) => {
-  const { cwd, git, write, commit } = repo(t);
-  const head = () => git("rev-parse", "HEAD").toString().trim();
-  write("original", "base");
-  commit();
-  const base = head();
-  git("switch", "-qc", "topic");
-  write("new", "one");
-  commit();
-  write("new", "two");
-  commit();
-  const reviewed = await snapshot(cwd);
-  const source = head();
-  git("switch", "-qc", "integration", base);
-  write("other", "concurrent");
-  commit();
-  const before = head();
-  write("new", "wrong");
-  commit();
-  const verify = () =>
-    check(
-      cwd,
-      reviewed,
-      {},
-      { git: "commit" },
-      { source, before, result: head() },
-    );
-  assert.equal((await verify()).ok, false);
-  git("switch", "-qc", "squash", before);
-  git("merge", "-q", "--squash", "topic");
-  commit();
-  assert.equal((await check(cwd, reviewed, {}, { git: "commit" })).ok, false);
-  assert.equal((await verify()).ok, true);
-});
-
 test("official TEML command matches the recorded SHA-256", () => {
   const bytes = readFileSync(new URL("../vendor/teml.mjs", import.meta.url));
   const note = readFileSync(
@@ -188,8 +153,7 @@ test("TEML validates the live model and requires boolean approval on every selec
   assert.equal((await run(validate)).ok, true);
   write(
     model,
-    place +
-      "  - Cancel: { meta: { Approved: true } }\n  - Cancel: { meta: { Approved: false } }\n",
+    `${place}  - Cancel: { meta: { Approved: true } }\n  - Cancel: { meta: { Approved: false } }\n`,
   );
   assert.equal((await run(approved)).ok, false);
   assert.equal((await (await start({ model }))(approved)).ok, false);

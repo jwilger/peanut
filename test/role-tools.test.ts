@@ -50,10 +50,11 @@ function fixture(t: import("node:test").TestContext, execute?: typeof run) {
   let tools = ["read", "bash", "compress", "calendar", "dispatch"];
   let role!: Parameters<ExtensionAPI["registerCommand"]>[1];
   let peanut!: typeof role;
+  const commands = new Set<string>();
   type Handler = (
     id: string,
     params: Record<string, string>,
-    signal: undefined,
+    signal: AbortSignal | undefined,
     update: undefined,
     context: typeof ctx,
   ) => Promise<{
@@ -69,6 +70,7 @@ function fixture(t: import("node:test").TestContext, execute?: typeof run) {
   register(
     {
       registerCommand(name: string, command: typeof role) {
+        commands.add(name);
         if (name === "role") role = command;
         if (name === "peanut") peanut = command;
       },
@@ -112,8 +114,9 @@ function fixture(t: import("node:test").TestContext, execute?: typeof run) {
     thinking,
     harness,
     handlers,
-    call: (name: string, args: Record<string, string>) =>
-      handlers.get(name)!("id", args, undefined, undefined, ctx),
+    commands,
+    call: (name: string, args: Record<string, string>, signal?: AbortSignal) =>
+      handlers.get(name)!("id", args, signal, undefined, ctx),
     get tools() {
       return tools;
     },
@@ -152,25 +155,7 @@ test("interactive handoffs require the agreement, not bare assent or the worker 
     decision: proposal,
     limits: "No policy writes; budget unresolved",
   };
-  await call("delivery", { id: "choice", scope: "local", ...agreement });
   await call("dispatch", { ...task, ...agreement });
-  // Reach the handoff verifier after the manager's commit preflight.
-  execFileSync(
-    "git",
-    [
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "--allow-empty",
-      "-qm",
-      "Choice",
-    ],
-    { cwd: ctx.cwd },
-  );
   await call("conclude", { summary: "all checks pass", ...agreement });
   assert.equal(briefs.length, 2);
   for (const brief of briefs) {
@@ -262,15 +247,8 @@ function completionFixture(
   writeFileSync(join(cwd, "billing.js"), billing("true"));
   git("add", ".");
   git("commit", "-qm", "Initial fixture");
-  const settle = async (preview = false) => {
+  const settle = async (preview = false, commit = true) => {
     await f.role.handler("project-manager", f.ctx);
-    await f.call("delivery", {
-      id: "billing",
-      scope: "local",
-      purpose: completion.purpose,
-      decision: completion.decision,
-      limits: completion.limits,
-    });
     writeFileSync(
       join(cwd, "billing.js"),
       billing("!invoice.disputed", preview),
@@ -280,7 +258,7 @@ function completionFixture(
       `import assert from 'node:assert/strict';\nimport { exportRows, dashboardTotal } from './billing.js';\nconst settled = { disputed: false, amount: 10 };\nconst rows = [settled, { disputed: true, amount: 20 }];\nassert.deepEqual(exportRows(rows), [settled]);\nassert.equal(dashboardTotal(rows), 10);\n`,
     );
     git("add", "billing.js", "billing.test.mjs");
-    git("commit", "-qm", "Exclude disputed invoices");
+    if (commit) git("commit", "-qm", "Exclude disputed invoices");
   };
   return { ...f, settle, reviewed };
 }
@@ -315,6 +293,107 @@ test("conclude verifies and returns the owner question from the agreement in one
   assert.ok(
     f.reviewed[0].evidence.some((e) => e.startsWith('{"git":"commit"} pass')),
   );
+});
+
+test("local conclude still requires a new commit", async (t) => {
+  const f = completionFixture(t);
+  await f.settle(false, false);
+  const result = await f.call("conclude", completion);
+  assert.notEqual(result.details.status, "done");
+  assert.match(result.details.summary, /No new commit/);
+  assert.equal(f.reviewed.length, 0);
+});
+
+test("local conclude rejects a passing worktree fix that is not in the new commit", async (t) => {
+  const f = completionFixture(t);
+  await f.settle(false, false);
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        ...args,
+      ],
+      { cwd: f.ctx.cwd },
+    );
+  git("restore", "--staged", "billing.js");
+  git("commit", "-qm", "Commit test without fix");
+  execFileSync(process.execPath, ["--test", "billing.test.mjs"], {
+    cwd: f.ctx.cwd,
+  });
+  const result = await f.call("conclude", completion);
+  assert.notEqual(result.details.status, "done");
+  assert.match(result.details.summary, /Tracked changes differ/);
+  assert.equal(f.reviewed.length, 0);
+});
+
+test("external conclude uses revision-specific forge evidence, not the current checkout or a delivery ledger", async (t) => {
+  const source = "a".repeat(40);
+  const integrated = "b".repeat(40);
+  const records = `https://github.com/example/billing/pull/42 — state=MERGED, baseRefName=main, headRefOid=${source}, mergeCommit.oid=${integrated}\nhttps://github.com/example/billing/actions/runs/100 — headSha=${source}, conclusion=success, jobs=test and static\nhttps://github.com/example/billing/actions/runs/101 — headSha=${integrated}, conclusion=success, jobs=test and static`;
+  const f = fixture(
+    t,
+    (ctx, config, role, verifier, brief, signal, interactive) =>
+      run(
+        ctx,
+        config,
+        role,
+        verifier,
+        brief,
+        signal,
+        interactive,
+        async ({ prompt }) => {
+          assert.match(prompt, /merge[\s\S]*exact revisions/i);
+          assert.match(
+            prompt,
+            /https:\/\/github\.com\/example\/billing\/pull\/42/,
+          );
+          const facts = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+          assert.equal(facts.records, records);
+          assert.match(
+            facts.brief.agreement.limits,
+            /Owner authorized merging PR 42/,
+          );
+          assert.match(facts.summary, /Merged the billing correction/);
+          assert.doesNotMatch(prompt, /No new commit|"diff":/);
+          const conditions = Number(/exactly (\d+) numbered/.exec(prompt)?.[1]);
+          assert.ok(conditions >= 2);
+          return {
+            status: "done",
+            summary: Array.from(
+              { length: conditions },
+              (_, i) => `${i + 1} PASS PR 42: evidence matches`,
+            ).join("\n"),
+            cost: 0.01,
+            tokens: 100,
+          };
+        },
+      ),
+  );
+  await f.role.handler("project-manager", f.ctx);
+  assert.equal(f.handlers.has("delivery"), false);
+  assert.equal(f.commands.has("peanut-release-exception"), false);
+  assert.equal(
+    await f.events.get("tool_call")!({ toolName: "write", input: {} }, f.ctx),
+    undefined,
+  );
+  const request = {
+    ...completion,
+    scope: "merge",
+    limits:
+      "Owner authorized merging PR 42 in example/billing into main; no release.",
+    summary: "Merged the billing correction; review and checks passed.",
+  };
+  const missing = await f.call("conclude", request);
+  assert.equal(missing.details.status, "refused");
+  assert.match(missing.details.summary, /Supply source records/);
+  const result = await f.call("conclude", { ...request, records });
+  assert.equal(result.details.status, "done", result.details.summary);
 });
 
 test("conclude returns the complete verified handoff even with long agreement limits", async (t) => {
@@ -472,7 +551,7 @@ const assert = require('node:assert/strict');
 fs.appendFileSync('.git/worker-calls', 'worker\\n');
 const prompt = fs.readFileSync(0, 'utf8');
 assert.match(prompt, /name: implementer/);
-assert.match(prompt, /fixture-increment/);
+assert.match(prompt, /Repair the partial file/);
 ${edited ? "fs.writeFileSync('partial.txt', 'worker edit\\n');" : ""}
 ${scenario === "line-endings" ? "fs.writeFileSync('partial.txt', 'original bytes\\r\\n');" : ""}
 ${scenario === "revealed-edit" ? "require('node:child_process').execFileSync('git', ['update-index', '--no-assume-unchanged', 'partial.txt']);" : ""}
@@ -489,13 +568,6 @@ ${scenario === "byte-limit" ? "fs.closeSync(fs.openSync('large.txt', 'w')); fs.t
         { mode: 0o700 },
       );
       await role.handler("project-manager", ctx);
-      await call("delivery", {
-        id: "fixture-increment",
-        scope: "local",
-        purpose: "Fix fixture behavior",
-        decision: "Repair the partial file",
-        limits: "Local only",
-      });
       const result = await call("dispatch", {
         purpose: "Fix fixture behavior",
         decision: "Repair the partial file",
