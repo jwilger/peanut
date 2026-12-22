@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/jwilger/peanut/compare/v1.0.0...v1.0.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agents:** guide discretionary delegation with evidence ([6c35a51](https://github.com/jwilger/peanut/commit/6c35a512b46d686bf5ecd3e02782792c2212dad4))
+
 ## [1.0.0](https://github.com/jwilger/peanut/compare/v0.6.1...v1.0.0) (2026-12-22)
 
 
