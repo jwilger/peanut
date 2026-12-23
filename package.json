@@ -24,7 +24,8 @@
   ],
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./index.ts",
+      "./node_modules/pi-goal-x/extensions/goal.ts"
     ]
   },
   "scripts": {
@@ -34,8 +35,12 @@
   },
   "dependencies": {
     "diff": "8.0.4",
+    "pi-goal-x": "0.39.4",
     "yaml": "2.9.1"
   },
+  "bundledDependencies": [
+    "pi-goal-x"
+  ],
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*",

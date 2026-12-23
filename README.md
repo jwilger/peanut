@@ -38,6 +38,29 @@ the editing tree. Use only one Peanut source at a time.
 Peanut needs no server, separate TEML installation or other plugin. The default
 model must be available to a fresh child pi without other extensions.
 
+### Goals and the Rex sidebar
+
+Peanut includes [pi-goal-x](https://github.com/tmonk/pi-goal-x). Use `/goal`
+for planning, task tracking and completion audits, in Rex or in any other
+terminal. If you installed pi-goal-x separately, remove that installation
+with `pi remove npm:pi-goal-x` (add `--local` for a project install), or stop
+loading its standalone extension path. Restart pi; your existing goal data
+and settings are unchanged. Loading both copies gives duplicate commands.
+
+**In a Rex terminal**, press **Alt+G** in pi to show or hide the read-only
+**Goals** pane. It splits the terminal on the right without moving the focus,
+so the conversation reflows. The pane shows the focused goal, status, blockers,
+progress and task tree. Focus the pane to scroll with the arrow keys or Page
+Up/Down; Escape there closes it. Closing, reloading or switching the pi session
+also closes the pane. The sidebar requires Node-based pi in an interactive
+Rex session; there is no shortcut outside Rex, in headless pi, or in the
+standalone Bun executable. Launch pi with `PEANUT_GOAL_SIDEBAR_KEY=ctrl+alt+g` to change the
+shortcut, or `PEANUT_GOAL_SIDEBAR_KEY=off` to disable it.
+
+To avoid duplicating tasks above the editor, set `dashboard.mode` to `"line"`
+in your [pi-goal-x settings](https://github.com/tmonk/pi-goal-x/blob/main/docs/customising.md).
+Peanut does not change this setting automatically.
+
 ### First run
 
 Run `/peanut setup` in an interactive pi session. Or start with a question:

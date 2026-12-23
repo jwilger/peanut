@@ -27,6 +27,7 @@ import { setupChat } from "./src/setup-chat.ts";
 import { review } from "./src/review.ts";
 import { assignmentAccounting } from "./src/accounting.ts";
 import { registerReload } from "./src/reload.ts";
+import { registerGoalSidebar } from "./src/goal-sidebar.ts";
 import {
   capturePatch,
   ensurePatchUnchanged,
@@ -152,6 +153,7 @@ function response(result: Outcome, completeHandoff = false) {
   };
 }
 export default function peanut(pi: ExtensionAPI) {
+  registerGoalSidebar(pi);
   return register(pi, getAgentDir());
 }
 const agreementFields = {

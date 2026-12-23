@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -20,6 +28,27 @@ test("public pi package identifies its provenance repository", () => {
   );
 });
 
+function packRoot(dir: string) {
+  if (!lstatSync("node_modules").isSymbolicLink()) return process.cwd();
+  // Nix symlinks the checkout's dependencies into a read-only store. npm 11
+  // needs a real node_modules directory at the package root to pack a bundle.
+  const root = join(dir, "source");
+  mkdirSync(join(root, "node_modules"), { recursive: true });
+  for (const path of [
+    "package.json",
+    "package-lock.json",
+    "README.md",
+    "LICENSE",
+    ...manifest.files,
+  ]) {
+    cpSync(path, join(root, path), { recursive: true });
+  }
+  const goal = "node_modules/pi-goal-x";
+  cpSync(goal, join(root, goal), { recursive: true, dereference: true });
+  execFileSync("chmod", ["-R", "u+w", root]);
+  return root;
+}
+
 test("the npm tarball loads in pi and the checker rejects altered packages", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "peanut pack-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -34,7 +63,7 @@ test("the npm tarball loads in pi and the checker rejects altered packages", (t)
       "--pack-destination",
       dir,
     ],
-    { env, encoding: "utf8" },
+    { cwd: packRoot(dir), env, encoding: "utf8", timeout: 30000 },
   ).trim();
   const archive = join(dir, filename);
   const check = () =>
@@ -62,6 +91,12 @@ test("the npm tarball loads in pi and the checker rejects altered packages", (t)
   repack();
   assert.throws(check, /Unexpected archive member: package\/\.env/);
   rmSync(extra);
+  const shell = join(dir, "package/node_modules/pi-goal-x/dist/shell.js");
+  const original = readFileSync(shell);
+  rmSync(shell);
+  repack();
+  assert.throws(check, /Missing bundled files: .*dist\/shell\.js/);
+  writeFileSync(shell, original);
   rmSync(join(dir, "package/vendor/LICENSE.yaml"));
   repack();
   assert.throws(check, /LICENSE.yaml/);

@@ -49,7 +49,13 @@
                 export PATH="$PWD/node_modules/.bin:$PATH"
                 ${command}
               '';
-          package = build "package" ''npm pack --ignore-scripts --pack-destination "$out"'';
+          package = build "package" ''
+            # npm pack needs a real node_modules directory to find bundled dependencies.
+            unlink node_modules
+            mkdir node_modules
+            cp -R ${deps}/node_modules/pi-goal-x node_modules/
+            npm pack --ignore-scripts --pack-destination "$out"
+          '';
           checks = {
             test = build "test" "npm test";
             typecheck = build "typecheck" "npm run check";
