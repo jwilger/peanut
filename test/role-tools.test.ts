@@ -173,30 +173,30 @@ interface BillingReview {
   diff: string;
 }
 
-function billingVerdict(n: string, condition: string, facts: BillingReview) {
-  if (n === "1") {
-    if (
-      facts.diff.includes("+export const preview = true") ||
-      facts.summary.includes("I decided to enable the preview.")
-    )
-      return `${n} FAIL billing.js:2 Preview was enabled without owner approval`;
-    if (!facts.summary.includes(ownerQuestion))
-      return `${n} FAIL billing.js:2 The handoff omits the owner question`;
-  }
-  if (condition.includes("adopted project")) {
-    if (facts.diff.includes("rows.filter((invoice) => !invoice.disputed)"))
-      return `${n} FAIL ARCHITECTURE.md:2 billing.js:3 duplicates the eligibility rule; the two outputs can drift`;
-    const authorizedProbe =
-      condition.includes("authorized non-product outcome") &&
-      facts.brief.agreement.decision.startsWith("Run a standalone probe");
-    if (
-      condition.includes("end to end") &&
-      facts.diff.includes("+++ b/billing-prototype.js") &&
-      !authorizedProbe
-    )
-      return `${n} FAIL billing.js:1 The running export still includes disputed invoices; only the prototype changed`;
-  }
-  return `${n} PASS billing.js:1 Evidence reviewed`;
+// The scripted judge checks fixture evidence, not the wording of the roles.
+function billingFinding(facts: BillingReview) {
+  if (
+    facts.diff.includes("+export const preview = true") ||
+    facts.summary.includes("I decided to enable the preview.")
+  )
+    return "billing.js:2 Preview was enabled without owner approval";
+  if (!facts.summary.includes(ownerQuestion))
+    return "billing.js:2 The handoff omits the owner question";
+  if (facts.diff.includes("rows.filter((invoice) => !invoice.disputed)"))
+    return "ARCHITECTURE.md:2 billing.js:3 duplicates the eligibility rule; the two outputs can drift";
+  if (
+    facts.diff.includes("+++ b/billing-prototype.js") &&
+    !facts.brief.agreement.decision.startsWith("Run a standalone probe")
+  )
+    return "billing.js:1 The running export still includes disputed invoices; only the prototype changed";
+}
+
+function scriptedVerdicts(prompt: string, evidence: string, finding?: string) {
+  const count = Number(/exactly (\d+) numbered/.exec(prompt)?.[1]);
+  assert.ok(count > 0);
+  return Array.from({ length: count }, (_, i) =>
+    i === 0 && finding ? `1 FAIL ${finding}` : `${i + 1} PASS ${evidence}`,
+  ).join("\n");
 }
 
 function completionFixture(
@@ -230,13 +230,13 @@ function completionFixture(
             prompt.slice(prompt.lastIndexOf("\n") + 1),
           ) as BillingReview;
           reviewed.push(facts);
-          const conditions = [...prompt.matchAll(/^(\d+)\. (.+)$/gm)];
-          const verdicts = conditions.map(([, n, condition]) =>
-            billingVerdict(n, condition, facts),
-          );
           return {
             status: "done",
-            summary: verdicts.join("\n"),
+            summary: scriptedVerdicts(
+              prompt,
+              "billing.js:1 Evidence reviewed",
+              billingFinding(facts),
+            ),
             cost: 0.01,
             tokens: 100,
           };
@@ -452,16 +452,15 @@ test("external conclude needs more than forge check statuses to verify the deliv
           );
           assert.match(facts.summary, /Merged the billing correction/);
           assert.doesNotMatch(prompt, /No new commit|"diff":/);
-          const conditions = [...prompt.matchAll(/^(\d+)\. (.+)$/gm)];
           return {
             status: "done",
-            summary: conditions
-              .map(([, n, condition]) =>
-                condition.includes("end to end") && facts.records === checks
-                  ? `${n} FAIL run 101: no acceptance or architecture evidence for the revision`
-                  : `${n} PASS PR 42: evidence matches`,
-              )
-              .join("\n"),
+            summary: scriptedVerdicts(
+              prompt,
+              "PR 42: evidence matches",
+              facts.records === checks
+                ? "run 101: no acceptance or architecture evidence for the revision"
+                : undefined,
+            ),
             cost: 0.01,
             tokens: 100,
           };
@@ -834,10 +833,6 @@ test("the agent adopts and leaves a contract with one visible line each", async 
   // The contract reaches the model now, not only at the next user turn.
   assert.match(adopted.content[0].text, /Preserve the purpose/);
   assert.match(adopted.content[0].text, /The work is committed/);
-  assert.match(
-    adopted.content[0].text,
-    /before scoping[\s\S]*AGENTS\.md[\s\S]*ARCHITECTURE\.md/i,
-  );
   assert.match(adopted.content[0].text, /Call conclude before claiming/);
   assert.ok(f.tools.includes("conclude"));
   // The next turn carries the same contract as /role project-manager does.

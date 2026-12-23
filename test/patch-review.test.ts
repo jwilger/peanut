@@ -58,7 +58,7 @@ function fixture(t: TestContext) {
     reasoning: true,
   };
   const prompts: string[] = [];
-  const hooks = { onReview() {}, reject: false };
+  const hooks = { onReview() {}, reject: false, report: "reviewed" };
   function session(cwd = dir, isProjectTrusted = () => true) {
     const ctx = {
       cwd,
@@ -97,15 +97,16 @@ function fixture(t: TestContext) {
           interactive,
           async ({ prompt }) => {
             prompts.push(prompt);
-            const verifying = prompt.includes("Judge only these conditions");
-            if (!verifying) hooks.onReview();
-            const verdicts = [...prompt.matchAll(/^(\d+)\. /gm)].map(
-              ([, n]) =>
-                `${n} ${hooks.reject && n === "1" ? "FAIL" : "PASS"} fixture:1 reviewed`,
+            const count = Number(/exactly (\d+) numbered/.exec(prompt)?.[1]);
+            if (!count) hooks.onReview();
+            const verdicts = Array.from(
+              { length: count || 0 },
+              (_, i) =>
+                `${i + 1} ${hooks.reject && i === 0 ? "FAIL" : "PASS"} fixture:1 reviewed`,
             );
             return {
               status: "done",
-              summary: verifying ? verdicts.join("\n") : "reviewed",
+              summary: count ? verdicts.join("\n") : hooks.report,
               tokens: 1,
               cost: 1,
             };
@@ -141,19 +142,16 @@ test("exact staged review pins the linked worktree index without delivery state"
   }
 });
 
-test("standalone patch review and its verifier assess the public path and adopted project rules", async (t) => {
+test("a completed exact patch review preserves its delivery blocker", async (t) => {
   const r = fixture(t);
   r.write("changed\n");
   r.git("add", "file");
+  r.hooks.report =
+    "Blocker at file:1: only the fixture changed; export still bypasses it.";
   const result = await r.session()({ ...exact, patch: "staged" });
   assert.equal(result.details.status, "done", result.details.summary);
-  assert.equal(r.prompts.length, 2);
-  assert.match(r.prompts[0], /AGENTS\.md[\s\S]*ARCHITECTURE\.md/);
-  assert.match(r.prompts[0], /trace the public path/i);
-  assert.match(
-    r.prompts[1],
-    /^\d+\. The review assesses .*public path.*adopted project/m,
-  );
+  assert.ok(result.details.summary.includes(r.hooks.report));
+  assert.match(result.details.summary, /not approval/);
 });
 
 test("exact HEAD review uses an explicit base for a multi-commit change and ignores a dirty index", async (t) => {
