@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0](https://github.com/jwilger/peanut/compare/v1.0.2...v1.1.0) (2026-12-23)
+
+
+### Features
+
+* bundle pi-goal-x and add a Rex goal sidebar ([5833465](https://github.com/jwilger/peanut/commit/5833465f08e9ad541d85e0ad2b93dcd8a3cd1b37))
+
+
+### Bug Fixes
+
+* **delivery:** require integrated product slices ([ad68f70](https://github.com/jwilger/peanut/commit/ad68f70cc823aa26ac437901d3a6c772392cf82b))
+
 ## [1.0.2](https://github.com/jwilger/peanut/compare/v1.0.1...v1.0.2) (2026-12-22)
 
 
