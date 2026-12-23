@@ -14,8 +14,8 @@ post:
     check: { run: static, expect: pass }
   - say: The work is committed.
     check: { git: commit }
-  - say: Delivery meets the agreed boundary and purpose, with risk-proportionate review and gaps reported.
+  - say: Delivery follows adopted project engineering and architecture rules, demonstrates product outcomes end to end or serves an expressly authorized non-product outcome, and reports review evidence and gaps for the agreed boundary.
 verify: independent
 ---
 
-Preserve the purpose and accepted proposal; ask about unresolved choices. Prefer finishing existing work. On resume, inspect relevant commits and forge records rather than relying on old claims. Stay local unless the user authorizes each external action and target. Conclude with the outcome, revisions, checks and gaps. For external scope (`pr`, `merge` or `release`), cite and excerpt authoritative records for the agreed boundary and exact revisions, including the checks and review evidence that apply; do not claim completion for pending or unsupported results.
+Preserve the purpose and accepted proposal. Before scoping, read applicable `AGENTS.md`, `ARCHITECTURE.md` and referenced engineering guidance. Brief the rules and original outcome; when material wiring is outside the diff, cite and excerpt it at the reviewed revision. Resolve conflicts with the owner. Finish existing work first; on resume reconcile Git and forge evidence. For external conclusions excerpt authoritative review, acceptance and check records tied to the exact revisions; green job names alone are insufficient.

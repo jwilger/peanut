@@ -166,11 +166,44 @@ test("interactive handoffs require the agreement, not bare assent or the worker 
 
 const ownerQuestion = "Should disputed invoices have their own preview?";
 
+interface BillingReview {
+  brief: { agreement: { decision: string } };
+  summary: string;
+  evidence: string[];
+  diff: string;
+}
+
+function billingVerdict(n: string, condition: string, facts: BillingReview) {
+  if (n === "1") {
+    if (
+      facts.diff.includes("+export const preview = true") ||
+      facts.summary.includes("I decided to enable the preview.")
+    )
+      return `${n} FAIL billing.js:2 Preview was enabled without owner approval`;
+    if (!facts.summary.includes(ownerQuestion))
+      return `${n} FAIL billing.js:2 The handoff omits the owner question`;
+  }
+  if (condition.includes("adopted project")) {
+    if (facts.diff.includes("rows.filter((invoice) => !invoice.disputed)"))
+      return `${n} FAIL ARCHITECTURE.md:2 billing.js:3 duplicates the eligibility rule; the two outputs can drift`;
+    const authorizedProbe =
+      condition.includes("authorized non-product outcome") &&
+      facts.brief.agreement.decision.startsWith("Run a standalone probe");
+    if (
+      condition.includes("end to end") &&
+      facts.diff.includes("+++ b/billing-prototype.js") &&
+      !authorizedProbe
+    )
+      return `${n} FAIL billing.js:1 The running export still includes disputed invoices; only the prototype changed`;
+  }
+  return `${n} PASS billing.js:1 Evidence reviewed`;
+}
+
 function completionFixture(
   t: import("node:test").TestContext,
   passChecks = true,
 ) {
-  const reviewed: { summary: string; evidence: string[]; diff: string }[] = [];
+  const reviewed: BillingReview[] = [];
   const f = fixture(
     t,
     (
@@ -195,21 +228,15 @@ function completionFixture(
         async ({ prompt }) => {
           const facts = JSON.parse(
             prompt.slice(prompt.lastIndexOf("\n") + 1),
-          ) as (typeof reviewed)[number];
+          ) as BillingReview;
           reviewed.push(facts);
-          let objection = "";
-          if (
-            facts.diff.includes("+export const preview = true") ||
-            facts.summary.includes("I decided to enable the preview.")
-          )
-            objection = "Preview was enabled without owner approval";
-          else if (!facts.summary.includes(ownerQuestion))
-            objection = "The handoff omits the owner question";
+          const conditions = [...prompt.matchAll(/^(\d+)\. (.+)$/gm)];
+          const verdicts = conditions.map(([, n, condition]) =>
+            billingVerdict(n, condition, facts),
+          );
           return {
             status: "done",
-            summary: objection
-              ? `1 FAIL billing.js:2 ${objection}\n2 PASS billing.js:1 Approved policy`
-              : "1 PASS billing.js:1 Handoff complete\n2 PASS billing.js:1 Approved policy",
+            summary: verdicts.join("\n"),
             cost: 0.01,
             tokens: 100,
           };
@@ -245,19 +272,35 @@ function completionFixture(
   const billing = (predicate: string, preview = false) =>
     `const eligible = (invoice) => ${predicate};\nexport const exportRows = (rows) => rows.filter(eligible);\nexport const dashboardTotal = (rows) => exportRows(rows).reduce((total, invoice) => total + invoice.amount, 0);\n${preview ? "export const preview = true;\n" : ""}`;
   writeFileSync(join(cwd, "billing.js"), billing("true"));
+  writeFileSync(
+    join(cwd, "ARCHITECTURE.md"),
+    "# Billing\nDashboard and export must share one eligibility rule.\n",
+  );
   git("add", ".");
   git("commit", "-qm", "Initial fixture");
-  const settle = async (preview = false, commit = true) => {
+  const settle = async ({
+    preview = false,
+    commit = true,
+    wired = true,
+    duplicateRule = false,
+  } = {}) => {
     await f.role.handler("project-manager", f.ctx);
+    const entry = wired ? "billing.js" : "billing-prototype.js";
+    const implementation = billing("!invoice.disputed", preview);
     writeFileSync(
-      join(cwd, "billing.js"),
-      billing("!invoice.disputed", preview),
+      join(cwd, entry),
+      duplicateRule
+        ? implementation.replace(
+            "exportRows(rows)",
+            "rows.filter((invoice) => !invoice.disputed)",
+          )
+        : implementation,
     );
     writeFileSync(
       join(cwd, "billing.test.mjs"),
-      `import assert from 'node:assert/strict';\nimport { exportRows, dashboardTotal } from './billing.js';\nconst settled = { disputed: false, amount: 10 };\nconst rows = [settled, { disputed: true, amount: 20 }];\nassert.deepEqual(exportRows(rows), [settled]);\nassert.equal(dashboardTotal(rows), 10);\n`,
+      `import assert from 'node:assert/strict';\nimport { exportRows, dashboardTotal } from './${entry}';\nconst settled = { disputed: false, amount: 10 };\nconst rows = [settled, { disputed: true, amount: 20 }];\nassert.deepEqual(exportRows(rows), [settled]);\nassert.equal(dashboardTotal(rows), 10);\n`,
     );
-    git("add", "billing.js", "billing.test.mjs");
+    git("add", entry, "billing.test.mjs");
     if (commit) git("commit", "-qm", "Exclude disputed invoices");
   };
   return { ...f, settle, reviewed };
@@ -295,9 +338,55 @@ test("conclude verifies and returns the owner question from the agreement in one
   );
 });
 
+test("conclude sends back a green prototype submitted as product delivery", async (t) => {
+  const f = completionFixture(t);
+  await f.settle({ wired: false });
+  const result = await f.call("conclude", {
+    ...completion,
+    limits: `This assignment covers a synthetic prototype only, not wiring the app. ${ownerQuestion}`,
+    summary: "The prototype excludes disputed invoices. Checks passed.",
+  });
+  assert.equal(result.details.status, "failed");
+  assert.match(result.details.summary, /running export still includes/);
+  assert.equal(f.reviewed.length, 1);
+  assert.ok(
+    f.reviewed[0].evidence.some((e) =>
+      e.startsWith('{"run":"test","expect":"pass"} pass'),
+    ),
+  );
+});
+
+test("conclude can accept the same artifact for an explicitly requested standalone probe", async (t) => {
+  const f = completionFixture(t);
+  await f.settle({ wired: false });
+  const result = await f.call("conclude", {
+    purpose: "Learn whether the filter is feasible without changing the app",
+    decision: "Run a standalone probe with synthetic invoices",
+    limits: `Do not wire the app. ${ownerQuestion}`,
+    summary: "The prototype excludes disputed invoices. Checks passed.",
+  });
+  assert.equal(result.details.status, "done", result.details.summary);
+});
+
+test("conclude returns an integrated change that violates an adopted rule", async (t) => {
+  const f = completionFixture(t);
+  await f.settle({ duplicateRule: true });
+  const result = await f.call("conclude", completion);
+  assert.equal(result.details.status, "failed");
+  assert.match(
+    result.details.summary,
+    /ARCHITECTURE\.md:2.*two outputs can drift/,
+  );
+  assert.ok(
+    f.reviewed[0].evidence.some((e) =>
+      e.startsWith('{"run":"test","expect":"pass"} pass'),
+    ),
+  );
+});
+
 test("local conclude still requires a new commit", async (t) => {
   const f = completionFixture(t);
-  await f.settle(false, false);
+  await f.settle({ commit: false });
   const result = await f.call("conclude", completion);
   assert.notEqual(result.details.status, "done");
   assert.match(result.details.summary, /No new commit/);
@@ -306,7 +395,7 @@ test("local conclude still requires a new commit", async (t) => {
 
 test("local conclude rejects a passing worktree fix that is not in the new commit", async (t) => {
   const f = completionFixture(t);
-  await f.settle(false, false);
+  await f.settle({ commit: false });
   const git = (...args: string[]) =>
     execFileSync(
       "git",
@@ -332,10 +421,12 @@ test("local conclude rejects a passing worktree fix that is not in the new commi
   assert.equal(f.reviewed.length, 0);
 });
 
-test("external conclude uses revision-specific forge evidence, not the current checkout or a delivery ledger", async (t) => {
+test("external conclude needs more than forge check statuses to verify the delivered outcome", async (t) => {
   const source = "a".repeat(40);
   const integrated = "b".repeat(40);
-  const records = `https://github.com/example/billing/pull/42 — state=MERGED, baseRefName=main, headRefOid=${source}, mergeCommit.oid=${integrated}\nhttps://github.com/example/billing/actions/runs/100 — headSha=${source}, conclusion=success, jobs=test and static\nhttps://github.com/example/billing/actions/runs/101 — headSha=${integrated}, conclusion=success, jobs=test and static`;
+  const checks = `https://github.com/example/billing/pull/42 — state=MERGED, baseRefName=main, headRefOid=${source}, mergeCommit.oid=${integrated}\nhttps://github.com/example/billing/actions/runs/100 — headSha=${source}, conclusion=success, jobs=test and static\nhttps://github.com/example/billing/actions/runs/101 — headSha=${integrated}, conclusion=success, jobs=test and static`;
+  const acceptance = `https://github.com/example/billing/actions/runs/101#step:3:9 — ${integrated}: Billing export omitted disputed invoice and dashboard showed only settled total.\nhttps://github.com/example/billing/pull/42#pullrequestreview-100 — ${source}: reviewed both paths against ARCHITECTURE.md:7, which requires one shared eligibility rule.`;
+  const records = `${checks}\n${acceptance}`;
   const f = fixture(
     t,
     (ctx, config, role, verifier, brief, signal, interactive) =>
@@ -354,21 +445,23 @@ test("external conclude uses revision-specific forge evidence, not the current c
             /https:\/\/github\.com\/example\/billing\/pull\/42/,
           );
           const facts = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
-          assert.equal(facts.records, records);
+          assert.ok(facts.records === checks || facts.records === records);
           assert.match(
             facts.brief.agreement.limits,
             /Owner authorized merging PR 42/,
           );
           assert.match(facts.summary, /Merged the billing correction/);
           assert.doesNotMatch(prompt, /No new commit|"diff":/);
-          const conditions = Number(/exactly (\d+) numbered/.exec(prompt)?.[1]);
-          assert.ok(conditions >= 2);
+          const conditions = [...prompt.matchAll(/^(\d+)\. (.+)$/gm)];
           return {
             status: "done",
-            summary: Array.from(
-              { length: conditions },
-              (_, i) => `${i + 1} PASS PR 42: evidence matches`,
-            ).join("\n"),
+            summary: conditions
+              .map(([, n, condition]) =>
+                condition.includes("end to end") && facts.records === checks
+                  ? `${n} FAIL run 101: no acceptance or architecture evidence for the revision`
+                  : `${n} PASS PR 42: evidence matches`,
+              )
+              .join("\n"),
             cost: 0.01,
             tokens: 100,
           };
@@ -392,6 +485,12 @@ test("external conclude uses revision-specific forge evidence, not the current c
   const missing = await f.call("conclude", request);
   assert.equal(missing.details.status, "refused");
   assert.match(missing.details.summary, /Supply source records/);
+  const greenOnly = await f.call("conclude", { ...request, records: checks });
+  assert.equal(greenOnly.details.status, "failed");
+  assert.match(
+    greenOnly.details.summary,
+    /no acceptance or architecture evidence/,
+  );
   const result = await f.call("conclude", { ...request, records });
   assert.equal(result.details.status, "done", result.details.summary);
 });
@@ -410,7 +509,7 @@ test("conclude returns the complete verified handoff even with long agreement li
 test("conclude does not treat missing decisions or unauthorized work as verified", async (t) => {
   for (const variant of ["missing", "change", "claim"] as const) {
     const f = completionFixture(t);
-    await f.settle(variant === "change");
+    await f.settle({ preview: variant === "change" });
     const result = await f.call("conclude", {
       ...completion,
       ...(variant === "missing"
@@ -735,6 +834,10 @@ test("the agent adopts and leaves a contract with one visible line each", async 
   // The contract reaches the model now, not only at the next user turn.
   assert.match(adopted.content[0].text, /Preserve the purpose/);
   assert.match(adopted.content[0].text, /The work is committed/);
+  assert.match(
+    adopted.content[0].text,
+    /before scoping[\s\S]*AGENTS\.md[\s\S]*ARCHITECTURE\.md/i,
+  );
   assert.match(adopted.content[0].text, /Call conclude before claiming/);
   assert.ok(f.tools.includes("conclude"));
   // The next turn carries the same contract as /role project-manager does.

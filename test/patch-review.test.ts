@@ -99,11 +99,13 @@ function fixture(t: TestContext) {
             prompts.push(prompt);
             const verifying = prompt.includes("Judge only these conditions");
             if (!verifying) hooks.onReview();
+            const verdicts = [...prompt.matchAll(/^(\d+)\. /gm)].map(
+              ([, n]) =>
+                `${n} ${hooks.reject && n === "1" ? "FAIL" : "PASS"} fixture:1 reviewed`,
+            );
             return {
               status: "done",
-              summary: verifying
-                ? `${hooks.reject ? "1 FAIL" : "1 PASS"} fixture:1 verified\n2 PASS fixture:1 reviewed\n3 PASS fixture:1 scope`
-                : "reviewed",
+              summary: verifying ? verdicts.join("\n") : "reviewed",
               tokens: 1,
               cost: 1,
             };
@@ -137,6 +139,21 @@ test("exact staged review pins the linked worktree index without delivery state"
     );
     assert.doesNotMatch(prompt, /WORKTREE_ONLY/);
   }
+});
+
+test("standalone patch review and its verifier assess the public path and adopted project rules", async (t) => {
+  const r = fixture(t);
+  r.write("changed\n");
+  r.git("add", "file");
+  const result = await r.session()({ ...exact, patch: "staged" });
+  assert.equal(result.details.status, "done", result.details.summary);
+  assert.equal(r.prompts.length, 2);
+  assert.match(r.prompts[0], /AGENTS\.md[\s\S]*ARCHITECTURE\.md/);
+  assert.match(r.prompts[0], /trace the public path/i);
+  assert.match(
+    r.prompts[1],
+    /^\d+\. The review assesses .*public path.*adopted project/m,
+  );
 });
 
 test("exact HEAD review uses an explicit base for a multi-commit change and ignores a dirty index", async (t) => {

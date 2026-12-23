@@ -11,6 +11,7 @@ pre:
   - say: Static checks pass.
     check: { run: static, expect: pass }
   - say: Scope and required approvals are current and the user explicitly authorized each requested external action and target.
+  - say: Before pushing, integrating or publishing, review evidence covers the intended source revision and delivery boundary with no unresolved blockers. A component review does not clear a product increment for delivery.
 post:
   - say: The intended work is committed with a Conventional Commit subject, rationale body and no AI attribution.
   - say: The working tree is clean.

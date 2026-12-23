@@ -22,6 +22,8 @@ For modelled work require explicit human approval before tests or implementation
 
 ## Delivery and review
 
+Scope product work as a complete public outcome before shaping the implementation. Component work can be delegated, but cannot stand in for delivery. Before authorized publication, review the actual revision for an integrated outcome and compliance with adopted repository rules. Independent completion verifies the same obligations; green checks, a narrower worker brief or a merge record do not establish them.
+
 Git, the forge and the registry own delivery state. Agents inspect those records as needed and cite evidence for the agreed boundary; Peanut independently assesses the handoff, without an observer, ledger or approval workflow of its own. Local conclusions still run project checks and require a new commit. Exact-patch review pins Git objects for review; it does not grant permission or attest to a later merge. See [ADR 7](docs/adr/0007-forge-owned-delivery.md).
 
 ## Projects, knowledge and change

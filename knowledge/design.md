@@ -1,9 +1,9 @@
 # Design
 
-Follow adopted ARCHITECTURE.md for new or modified work. Code shows reality; ADRs explain why and when to revisit. A migration needs its own scope. Offer opinions where direction is missing; don't universalize a pattern.
+Apply adopted rules for affected paths from `AGENTS.md`, `ARCHITECTURE.md` and their references. Code shows reality; ADRs explain why. A patch cannot authorize its own exception. Ask about conflicts. Scope migrations separately; advise where direction is absent.
 
-Keep domain decisions pure. The functional core returns values describing effects; the imperative shell executes them. This makes decisions reproducible without external state.
+Keep domain decisions pure. The core describes effects as values; the shell executes them.
 
-Parse inputs at boundaries into semantic types that enforce invariants. A renamed primitive cannot exclude invalid states; a primitive without domain meaning needs no wrapper.
+Parse at boundaries into types that enforce invariants. Renamed primitives do not exclude invalid states.
 
-Represent expected failures as typed values with stable codes, context and causes so callers can recover without parsing prose. Bound retries and make cleanup repeatable because interruption can leave partial effects.
+Use typed failures with stable codes, context and causes. Bound retries and make cleanup repeatable.

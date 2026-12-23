@@ -6,4 +6,4 @@ Assert one contract through a stable public boundary, not internal calls or repo
 
 Test exact limits independently. For judgment, compare public effects after changing one relevant fact and one irrelevant fact. Accept defensible alternatives; calibrate with a persuasive failure. Compare instructions against removal, not just longer prompts.
 
-Covered refactors, removals, documentation and tooling without product behaviour need no invented red test. Existing checks still matter because unrelated behaviour can regress.
+Covered refactors, removals, documentation and tooling without product behaviour need no invented red test. This is a testing rule, not permission to split off a product prerequisite for delivery. Existing checks still matter because unrelated behaviour can regress.
