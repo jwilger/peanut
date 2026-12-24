@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1](https://github.com/jwilger/peanut/compare/v1.1.0...v1.1.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **review:** sequence project-required repeat reviews ([d5307ec](https://github.com/jwilger/peanut/commit/d5307ecbdb2f8a5e61cb770005f9b58f4ef70308))
+* **review:** ticket or decline findings left unfixed ([3ea1c38](https://github.com/jwilger/peanut/commit/3ea1c38f886302464b7e1fe5842ffa7de0310b11))
+
 ## [1.1.0](https://github.com/jwilger/peanut/compare/v1.0.2...v1.1.0) (2026-12-23)
 
 
