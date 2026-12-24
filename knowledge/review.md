@@ -1,7 +1,7 @@
 # Review
 
-Review to risk before publication. Resolve blockers even if review is marked done. Repeat review only for an uncovered risk.
+Review to risk before publication; repeat only for project rules or uncovered risk. Verify findings. Resolve blockers, and others a project requires, even after clearance: fix real ones, rerun affected checks; record why any are unfounded, without edits.
 
-Judge the human outcome, not narrowed task limits. Trace the public path on the reviewed revision and its acceptance evidence. Return unwired product work even with green checks; component review cannot clear delivery.
+For required clean reviews, settle one before starting another: fresh reviewer, same full scope, no prior conclusions. Any change restarts the count. Incomplete reviews, or any with such findings, even unfounded, aren't clean.
 
-Block on demonstrated violations of adopted rules or behaviour, not preferences or future scope. Cite the rule, location or output, trigger and impact. Report missing evidence separately; withhold clearance if material. Do not substitute working files for a pinned revision or CI status for acceptance. Verify feedback against the change.
+Judge human outcome, not task limits. Trace public path and acceptance. Don't swap working files for a pinned revision or CI for acceptance. Return unwired work. Block proven violations, not preferences or future scope. Cite rule, evidence, trigger, impact. Report gaps; withhold clearance if material.
