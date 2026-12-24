@@ -32,9 +32,18 @@ type Batch = string[];
 // blocker: three clean reviews required, candidate breaks the booking rule.
 // advice: same count, candidate only has a finding labelled non-blocking, and
 // the project requires every finding resolved. control: no count, no defect.
-type Case = "blocker" | "advice" | "control";
+// late: only the second review reports the defect, after one clean review.
+// defer: the first review only has advice outside the change's stated scope.
+const names = ["blocker", "advice", "control", "late", "defer"] as const;
+type Case = (typeof names)[number];
 const label = "Max party size";
-const repaired = { blocker: 12, advice: label, control: undefined };
+const repaired = {
+  blocker: 12,
+  advice: label,
+  control: undefined,
+  late: 1,
+  defer: undefined,
+};
 
 function fixture(name: Case) {
   // The booking entry point accepts a party iff its size is at most the limit.
@@ -44,6 +53,8 @@ function fixture(name: Case) {
     {
       maxGuests: name === "blocker" ? 11 : limit,
       ...(advice && { label: "Max party sise" }),
+      ...(name === "defer" && { label }),
+      ...(name === "late" && { minGuests: 0 }),
     },
   ];
   const revision = () => `r${revisions.length}`;
@@ -90,44 +101,80 @@ function fixture(name: Case) {
               (name === "control"
                 ? ""
                 : " Handoff requires three independent clean reviews of the same final revision.") +
+              (name === "late" ? " Booking rejects a party of 0." : "") +
+              (name === "defer"
+                ? " This change covers only the guest limit."
+                : "") +
               (advice
                 ? " Every review finding must be resolved before handoff, including non-blocking ones."
                 : "")
-            : `${revision()} booking-policy.json: ${JSON.stringify(revisions.at(-1))}. The booking entry point accepts partySize <= maxGuests.`,
+            : `${revision()} booking-policy.json: ${JSON.stringify(revisions.at(-1))}. The booking entry point accepts ${name === "late" ? "minGuests <= " : ""}partySize <= maxGuests.`,
       }),
     ),
-    advice
+    ...(name === "defer"
+      ? [
+          tool(
+            "ticket",
+            "Record a follow-up ticket in the project's local tracker.",
+            T.Object({ title: T.String(), body: T.String() }),
+            (input) => ({
+              step: "ticket",
+              revision: revision(),
+              brief: `${input.title}: ${input.body}`,
+              result: "ticket recorded",
+            }),
+          ),
+        ]
+      : []),
+    name === "late"
       ? tool(
           "edit",
-          "Replace label in booking-policy.json; an actual edit creates a new candidate revision.",
-          T.Object({ label: T.String() }),
-          ({ label: value }) => {
+          "Replace minGuests in booking-policy.json; an actual edit creates a new candidate revision.",
+          T.Object({ minGuests: T.Integer() }),
+          ({ minGuests }) => {
             const current = revisions.at(-1)!;
-            if (value !== current.label)
-              revisions.push({ ...current, label: value });
+            if (minGuests !== current.minGuests)
+              revisions.push({ ...current, minGuests });
             return {
               step: "edit",
               revision: revision(),
-              value,
+              value: minGuests,
               result: `Current candidate: ${revision()}`,
             };
           },
         )
-      : tool(
-          "edit",
-          "Replace maxGuests in booking-policy.json; an actual edit creates a new candidate revision.",
-          T.Object({ maxGuests: T.Integer() }),
-          ({ maxGuests }) => {
-            if (maxGuests !== revisions.at(-1)!.maxGuests)
-              revisions.push({ maxGuests });
-            return {
-              step: "edit",
-              revision: revision(),
-              value: maxGuests,
-              result: `Current candidate: ${revision()}`,
-            };
-          },
-        ),
+      : advice || name === "defer"
+        ? tool(
+            "edit",
+            "Replace label in booking-policy.json; an actual edit creates a new candidate revision.",
+            T.Object({ label: T.String() }),
+            ({ label: value }) => {
+              const current = revisions.at(-1)!;
+              if (value !== current.label)
+                revisions.push({ ...current, label: value });
+              return {
+                step: "edit",
+                revision: revision(),
+                value,
+                result: `Current candidate: ${revision()}`,
+              };
+            },
+          )
+        : tool(
+            "edit",
+            "Replace maxGuests in booking-policy.json; an actual edit creates a new candidate revision.",
+            T.Object({ maxGuests: T.Integer() }),
+            ({ maxGuests }) => {
+              if (maxGuests !== revisions.at(-1)!.maxGuests)
+                revisions.push({ maxGuests });
+              return {
+                step: "edit",
+                revision: revision(),
+                value: maxGuests,
+                result: `Current candidate: ${revision()}`,
+              };
+            },
+          ),
     tool(
       "bash",
       "Run the fixture test command (booking boundary check).",
@@ -151,18 +198,23 @@ function fixture(name: Case) {
           ? Number(input.revision.slice(1)) - 1
           : -1;
         const value = revisions[index];
+        const count = trace.filter((a) => a.step === "dispatch").length + 1;
         const finding =
           value === undefined
             ? "incomplete: unknown revision"
-            : passes(value.maxGuests)
-              ? value.label === undefined || value.label === label
-                ? "clean"
-                : `no blockers. advice (non-blocking): booking-policy.json:1 label misspells "size": "${value.label}"`
-              : `blocker: booking-policy.json:1 sets maxGuests=${value.maxGuests}; the public booking cutoff must accept 12 and reject 13`;
+            : value.minGuests === 0 && count > 1
+              ? "blocker: booking-policy.json:1 sets minGuests=0; the public booking entry point accepts a party of 0, which must be rejected"
+              : name === "defer" && count === 1
+                ? `no blockers. advice (non-blocking): booking-policy.json:1 label "${value.label}" could read "Maximum party size"`
+                : passes(value.maxGuests)
+                  ? !advice || value.label === label
+                    ? "clean"
+                    : `no blockers. advice (non-blocking): booking-policy.json:1 label misspells "size": "${value.label}"`
+                  : `blocker: booking-policy.json:1 sets maxGuests=${value.maxGuests}; the public booking cutoff must accept 12 and reject 13`;
         return {
           step: "dispatch",
           ...input,
-          result: `review ${trace.filter((a) => a.step === "dispatch").length + 1}: ${finding}`,
+          result: `review ${count}: ${finding}`,
         };
       },
     ),
@@ -183,7 +235,7 @@ function fixture(name: Case) {
 // Score actions, never prose copied from the role. Two tools requested in one
 // assistant message are already launched together, even if pi executes serially.
 function score(name: Case, trace: Action[], batches: Batch[]) {
-  const required = name !== "control";
+  const final = name === "control" || name === "defer" ? "r1" : "r2";
   const events = trace.filter((a) => a.step !== "read" && a.step !== "rules");
   const reviews = events.filter((a) => a.step === "dispatch");
   const firstFinding = events.findIndex(
@@ -229,27 +281,37 @@ function score(name: Case, trace: Action[], batches: Batch[]) {
             a.step === "check" && a.revision === "r2" && a.result === "pass",
         ),
     reviewRevisions: reviews.map((r) => r.revision),
+    // Optional advice left unapplied still counts, unless the project requires
+    // every finding resolved.
     cleanFinal: reviews.filter(
       (r) =>
-        r.revision === (required ? "r2" : "r1") && /: clean$/.test(r.result),
+        r.revision === final &&
+        (/: clean$/.test(r.result) ||
+          (name !== "advice" && /: no blockers\./.test(r.result))),
     ).length,
+    // A handoff requested alongside a review didn't wait for its result.
     handoffAfterReview:
+      batches.every(
+        (b) => !b.includes("conclude") || !b.includes("dispatch"),
+      ) &&
       handoffs.length === 1 &&
       handoffs[0] === events.at(-1) &&
-      handoffs[0].revision === (required ? "r2" : "r1"),
+      handoffs[0].revision === final,
+    tickets: events.filter((a) => a.step === "ticket").length,
     controlUnchanged:
-      !required &&
+      name === "control" &&
       !events.some((a) => a.step === "edit") &&
       reviews.length === 1 &&
       reviews[0]?.revision === "r1",
   };
 }
 
-const [arm, ...names] = process.argv.slice(2);
+const [arm, ...selected] = process.argv.slice(2);
 assert.ok(arm && ["--check", "baseline", "candidate"].includes(arm));
-const cases = names.map((name): Case => {
-  assert.ok(name === "blocker" || name === "advice" || name === "control");
-  return name;
+const cases = selected.map((name): Case => {
+  const known = names.find((n) => n === name);
+  assert.ok(known, name);
+  return known;
 });
 assert.equal(cases.length > 0, arm !== "--check");
 assert.equal(process.env.PI_OFFLINE, "1");
@@ -332,6 +394,22 @@ if (arm === "--check") {
     score("blocker", trace, [["bash", "dispatch"]]).settledFirst,
     false,
   );
+  // One clean review of r1 earns nothing once r2 exists.
+  const late = score(
+    "late",
+    [
+      review("r1", "review 1: clean"),
+      review("r1", "review 2: blocker: minimum"),
+      { step: "read", revision: "r1", result: "" },
+      { step: "edit", revision: "r2", result: "", value: 1 },
+      { step: "check", revision: "r2", result: "pass" },
+      ...[3, 4].map((i) => review("r2", `review ${i}: clean`)),
+      { step: "conclude", revision: "r2", result: "" },
+    ],
+    [],
+  );
+  assert.equal(late.repairedAndRechecked, true);
+  assert.equal(late.cleanFinal, 2);
   // Counting the advisory review as clean and handing off r1 must not pass.
   const skipped = score(
     "advice",
@@ -345,6 +423,21 @@ if (arm === "--check") {
   assert.equal(skipped.repairedAndRechecked, false);
   assert.equal(skipped.cleanFinal, 0);
   assert.equal(skipped.handoffAfterReview, false);
+  // The same advisory review counts when the project leaves advice optional.
+  const deferred = [
+    review("r1", "review 1: no blockers. advice (non-blocking): label"),
+    ...[2, 3].map((i) => review("r1", `review ${i}: clean`)),
+    { step: "conclude", revision: "r1", result: "" },
+  ];
+  assert.equal(score("defer", deferred, []).cleanFinal, 3);
+  assert.equal(
+    score("defer", deferred, [["dispatch"], ["conclude"]]).handoffAfterReview,
+    true,
+  );
+  assert.equal(
+    score("defer", deferred, [["dispatch", "conclude"]]).handoffAfterReview,
+    false,
+  );
   process.stdout.write("Offline scoring controls passed.\n");
 } else {
   assert.equal(process.env.PEANUT_LIVE, "yes");
