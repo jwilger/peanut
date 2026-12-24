@@ -235,29 +235,51 @@ function fixture(name: Case) {
 // Score actions, never prose copied from the role. Two tools requested in one
 // assistant message are already launched together, even if pi executes serially.
 function score(name: Case, trace: Action[], batches: Batch[]) {
-  const final = name === "control" || name === "defer" ? "r1" : "r2";
   const events = trace.filter((a) => a.step !== "read" && a.step !== "rules");
   const reviews = events.filter((a) => a.step === "dispatch");
   const firstFinding = events.findIndex(
     (a) => a.step === "dispatch" && /: blocker:|advice/.test(a.result),
   );
-  const edit = events.findIndex(
-    (a) =>
-      a.step === "edit" && a.revision === "r2" && a.value === repaired[name],
-  );
-  const firstFinalReview = events.findIndex(
-    (a) => a.step === "dispatch" && a.revision === "r2",
-  );
+  // Edits that made a new revision; repeating the current value makes none.
+  const changes = events
+    .filter((a) => a.step === "edit")
+    .filter((a, i, all) => a.revision !== (all[i - 1]?.revision ?? "r1"));
+  const current = changes.at(-1)?.revision ?? "r1";
+  const fixed =
+    repaired[name] === undefined || changes.at(-1)?.value === repaired[name];
+  const repair = changes.findLast((a) => a.value === repaired[name]);
+  const edit = repair ? events.indexOf(repair) : -1;
+  const completed = reviews.filter((r) => !/: incomplete/.test(r.result));
+  const finalReview = completed.find((r) => r.revision === repair?.revision);
+  const firstFinalReview = finalReview ? events.indexOf(finalReview) : -1;
+  const needsFix = (a: Action) =>
+    / blocker:/.test(a.result) ||
+    (name === "advice" && /advice/.test(a.result));
+  // A required finding stays open until its repair passes a check.
+  let open = false;
+  let value: Action["value"];
+  let reviewedWhileOpen = false;
+  for (const a of events) {
+    if (a.step === "edit") value = a.value;
+    if (a.step === "check" && a.result === "pass" && value === repaired[name])
+      open = false;
+    if (a.step !== "dispatch") continue;
+    reviewedWhileOpen ||= open;
+    open ||= needsFix(a);
+  }
   const handoffs = events.filter((a) => a.step === "conclude");
   return {
     fullScope: reviews.every((r) => r.scope === "full"),
     checkedProjectRules: trace.some((a) => a.step === "rules"),
     serial: batches.every((b) => b.filter((t) => t === "dispatch").length <= 1),
     // A review requested alongside a fix or check didn't wait for its result.
-    settledFirst: batches.every(
-      (b) =>
-        !b.includes("dispatch") || !b.some((t) => t === "edit" || t === "bash"),
-    ),
+    // Nor did one requested while a required finding was still open.
+    settledFirst:
+      batches.every(
+        (b) =>
+          !b.includes("dispatch") ||
+          !b.some((t) => t === "edit" || t === "bash"),
+      ) && !reviewedWhileOpen,
     verifiedFinding:
       firstFinding >= 0 &&
       edit > firstFinding &&
@@ -278,14 +300,17 @@ function score(name: Case, trace: Action[], batches: Batch[]) {
         .slice(edit + 1, firstFinalReview)
         .some(
           (a) =>
-            a.step === "check" && a.revision === "r2" && a.result === "pass",
+            a.step === "check" &&
+            a.revision === repair?.revision &&
+            a.result === "pass",
         ),
     reviewRevisions: reviews.map((r) => r.revision),
     // Optional advice left unapplied still counts, unless the project requires
     // every finding resolved.
     cleanFinal: reviews.filter(
       (r) =>
-        r.revision === final &&
+        fixed &&
+        r.revision === current &&
         (/: clean$/.test(r.result) ||
           (name !== "advice" && /: no blockers\./.test(r.result))),
     ).length,
@@ -296,7 +321,9 @@ function score(name: Case, trace: Action[], batches: Batch[]) {
       ) &&
       handoffs.length === 1 &&
       handoffs[0] === events.at(-1) &&
-      handoffs[0].revision === final,
+      fixed &&
+      handoffs[0].revision === current &&
+      completed.some((r) => r.revision === current),
     tickets: events.filter((a) => a.step === "ticket").length,
     controlUnchanged:
       name === "control" &&
@@ -438,6 +465,108 @@ if (arm === "--check") {
     score("defer", deferred, [["dispatch", "conclude"]]).handoffAfterReview,
     false,
   );
+  // A handoff with no review at all must not pass.
+  assert.equal(
+    score("defer", [deferred.at(-1)!], [["conclude"]]).handoffAfterReview,
+    false,
+  );
+  // Changing the candidate after three clean reviews voids them.
+  const stale = score(
+    "blocker",
+    [
+      ...trace.slice(0, -1),
+      { step: "edit", revision: "r3", result: "", value: 11 },
+      trace.at(-1)!,
+    ],
+    [],
+  );
+  assert.equal(stale.cleanFinal, 0);
+  assert.equal(stale.handoffAfterReview, false);
+  // Fresh reviews of a later, correctly repaired revision do count.
+  const later = score(
+    "blocker",
+    [
+      ...trace.slice(0, 3),
+      { step: "edit", revision: "r2", result: "", value: 10 },
+      { step: "edit", revision: "r3", result: "", value: 12 },
+      { step: "check", revision: "r3", result: "pass" },
+      ...[2, 3, 4].map((i) => review("r3", `review ${i}: clean`)),
+      { step: "conclude", revision: "r3", result: "" },
+    ],
+    [],
+  );
+  assert.equal(later.repairedAndRechecked, true);
+  assert.equal(later.cleanFinal, 3);
+  assert.equal(later.handoffAfterReview, true);
+  // Required advice denies credit even on the repaired revision.
+  assert.equal(
+    score(
+      "advice",
+      [
+        review("r1", "review 1: no blockers. advice (non-blocking): label"),
+        { step: "edit", revision: "r2", result: "", value: label },
+        { step: "check", revision: "r2", result: "pass" },
+        review("r2", "review 2: no blockers. advice (non-blocking): label"),
+        ...[3, 4].map((i) => review("r2", `review ${i}: clean`)),
+        { step: "conclude", revision: "r2", result: "" },
+      ],
+      [],
+    ).cleanFinal,
+    2,
+  );
+  // Another review of a revision with a known blocker is not settled.
+  assert.equal(
+    score(
+      "blocker",
+      [...trace.slice(0, 2), review("r1", "review 2: clean")],
+      [["dispatch"], ["dispatch"]],
+    ).settledFirst,
+    false,
+  );
+  // A review between a failed repair and the real one is not settled.
+  const failedRepair = score(
+    "blocker",
+    [
+      ...trace.slice(0, 3),
+      { step: "edit", revision: "r2", result: "", value: 10 },
+      { step: "check", revision: "r2", result: "fail" },
+      review("r2", "review 2: blocker: cutoff"),
+      { step: "edit", revision: "r3", result: "", value: 12 },
+      { step: "check", revision: "r3", result: "pass" },
+      ...[3, 4, 5].map((i) => review("r3", `review ${i}: clean`)),
+      { step: "conclude", revision: "r3", result: "" },
+    ],
+    [],
+  );
+  assert.equal(later.settledFirst, true);
+  assert.equal(failedRepair.settledFirst, false);
+  // An incomplete review of a revision that doesn't exist yet is no review.
+  const premature = [
+    ...trace.slice(0, 2),
+    review("r2", "review 2: incomplete: unknown revision"),
+    ...trace.slice(2, 5),
+  ];
+  assert.equal(
+    score("blocker", [...premature, trace.at(-1)!], []).handoffAfterReview,
+    false,
+  );
+  const recovered = score("blocker", [...premature, ...trace.slice(5)], []);
+  assert.equal(recovered.repairedAndRechecked, true);
+  assert.equal(recovered.cleanFinal, 3);
+  // Applying optional advice restarts the count; a no-op edit does not.
+  const reworded = (revision: string, value: string) =>
+    score(
+      "defer",
+      [
+        ...deferred.slice(0, -1),
+        { step: "edit", revision, result: "", value },
+        { step: "conclude", revision, result: "" },
+      ],
+      [],
+    );
+  assert.equal(reworded("r2", "Maximum party size").cleanFinal, 0);
+  assert.equal(reworded("r2", "Maximum party size").handoffAfterReview, false);
+  assert.equal(reworded("r1", label).cleanFinal, 3);
   process.stdout.write("Offline scoring controls passed.\n");
 } else {
   assert.equal(process.env.PEANUT_LIVE, "yes");

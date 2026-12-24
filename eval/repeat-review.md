@@ -54,7 +54,7 @@ Existing review guidance was condensed to fit the role size limits in `test/exte
 
 ## Records
 
-[Sequence traces](results/repeat-review.jsonl) and [replay traces](results/repeat-review-replay.jsonl) are labelled by wording; a `note` marks any that were superseded, invalid or not matched. They include one setup failure before any model request, an exploratory pair using an earlier prompt, and four drafts that preceded `d5307ec`. The defer grades were rescored from their traces after review found that unapplied optional advice was wrongly denied clean credit.
+[Sequence traces](results/repeat-review.jsonl) and [replay traces](results/repeat-review-replay.jsonl) are labelled by wording; a `note` marks any that were superseded, invalid or not matched. They include one setup failure before any model request, an exploratory pair using an earlier prompt, and four drafts that preceded `d5307ec`. The defer grades were rescored from their traces after review found that unapplied optional advice was wrongly denied clean credit. Later scoring fixes, for stale credit, missing or incomplete reviews and findings still open at the next review, changed one grade on each of two noted traces and none in the comparisons above.
 
 ## Reproduce
 
