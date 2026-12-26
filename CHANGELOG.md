@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2](https://github.com/jwilger/peanut/compare/v1.1.1...v1.1.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **delivery:** bound recovery by delegated outcomes ([b9a14ac](https://github.com/jwilger/peanut/commit/b9a14acb6c89b58ed1ca82e76699c6a61a0102fa))
+
 ## [1.1.1](https://github.com/jwilger/peanut/compare/v1.1.0...v1.1.1) (2026-12-24)
 
 
