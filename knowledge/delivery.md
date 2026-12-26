@@ -1,7 +1,9 @@
-# Commits and delivery
+# Delivery
 
-Commit coherent checked work only: Conventional Commit subject, rationale body, no AI attribution or co-author trailers. For an owner-run squash merge, hand over the exact subject and rationale, not just the PR link. Preserve hooks, signing and unrelated work.
+Commit coherent checked work: Conventional Commit subject, rationale body, no AI attribution/co-authors. Give exact squash text. Preserve hooks, signing, unrelated work.
 
-Stay local absent explicit user consent per external action and target; policy only constrains it. Amend, force-push and draft each need specific consent. Read back uncertain effects before retry. Verify required CI on exact pushed and integrated SHAs; pending isn't success. Failed CI holds unrelated work.
+Stay local absent explicit user consent to action or outcome and target. Outcome grants cover necessary bounded steps and recovery. Ask before materially expanding scope, risk, cost, access, audience or irreversible effects. Policy only constrains; limits and approvals bind.
 
-Finish at verified commit, explicit PR handoff, integration or accepted publication as agreed. A blocked release needn't freeze integration: preserve the verified revision per policy.
+Amend, force-push, draft need specific consent. Read back uncertain effects before retry. Verify required CI passes at exact pushed/integrated SHAs; failure holds unrelated work.
+
+Finish at agreed verified commit, explicit PR handoff, integration or accepted publication. Release blockers needn't freeze integration.

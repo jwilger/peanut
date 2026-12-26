@@ -124,9 +124,14 @@ test("repair preserves bounded observations; verifier gets applicable rules once
       "name: verifier",
     ]);
     assert.ok(!o.tools.includes("bash"));
-    assert.doesNotMatch(
-      o.prompt,
-      /worker-only observation|# Commits and delivery/,
+    assert.doesNotMatch(o.prompt, /worker-only observation/);
+    const delivery = readFileSync(
+      new URL("../knowledge/delivery.md", import.meta.url),
+      "utf8",
+    ).trim();
+    assert.ok(
+      !o.prompt.includes(delivery),
+      "unrelated delivery topic reached verifier",
     );
     assert.match(o.prompt, /simplest design that meets the contract/);
     assert.match(

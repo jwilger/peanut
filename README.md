@@ -283,8 +283,9 @@ agent for correction rather than taking over the conversation.
 Dispatch is serialized within a pi session. Use one writer per working tree.
 Children disable extension discovery, skills and MCP. This is **not a sandbox**:
 project check commands and agents with shell access run as you. Use trusted
-repositories only. External delivery requires explicit authorization by policy;
-there is no OS-level network or Git restriction.
+repositories only. External delivery requires explicit user authorization of the
+action or outcome and its target. Policy can constrain that authority, not grant
+it. There is no OS-level network or Git restriction.
 
 To measure one whole assignment, run `/peanut report start` before preparation
 and `/peanut report end` after the last turn settles. Keep unrelated work outside

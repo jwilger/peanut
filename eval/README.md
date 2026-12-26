@@ -1,5 +1,11 @@
 # Decision probes
 
+## Delegated recovery
+
+[Matched recovery replay](recovery.md) compares the current delivery rule,
+its removal and a bounded-authority replacement using only fictional tools.
+It scores actions and verification evidence, not policy recitation.
+
 ## Native reload · pi 1.10.0
 
 Run `timeout 30s python -B eval/reload-pi.py` with repo dependencies installed. The probe uses one offline pi RPC process, a disposable home and project, two local snapshots with distinct runtime markers, and a scripted loopback provider. The driver changes the selector; Peanut never does. It checks that denial or a changed selector leaves A running, that duplicate, busy, and stale requests cannot start another reload, and that closing the role or setup session restores the ability to request reload. A delayed pi shutdown hook checks both directions: late Peanut commands and chat input cannot start work in the outgoing runtime, and replacing the session revokes its unanswered approval. The approved A → B → A sequence retains the same session ID, prior entries, model and effort; each new turn sees the expected loaded path, unique tools and no setup or role-only tools. The unrelated command remains callable and fixture settings remain unchanged. The run uses 17 scripted requests and no live inference.
