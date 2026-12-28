@@ -30,6 +30,7 @@ test("Release Please tracks the root workspace and bumps pi-peanut, opencode-pea
     "core/package.json",
     "packages/pi/package.json",
     "packages/opencode/package.json",
+    "package-lock.json",
   ]) {
     assert.ok(extraPaths.includes(path), path);
   }
