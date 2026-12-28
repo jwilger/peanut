@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/jwilger/peanut/compare/v1.1.2...v1.2.0) (2026-12-28)
+
+
+### Features
+
+* support OpenCode V2 alongside pi over a shared core ([dfac321](https://github.com/jwilger/peanut/commit/dfac32121c602f1f0ca76cea082f14f63f336dfd))
+
+
+### Bug Fixes
+
+* **release:** bump workspace entries in package-lock.json on release ([4ed8207](https://github.com/jwilger/peanut/commit/4ed8207b3733b715a4618e0f84cf959f4d5e0c8c))
+
 ## [1.1.2](https://github.com/jwilger/peanut/compare/v1.1.1...v1.1.2) (2026-12-26)
 
 
