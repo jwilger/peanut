@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/jwilger/peanut/compare/v1.2.1...v1.2.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **opencode:** make host-supplied peer dependencies optional for npm install ([01b03ac](https://github.com/jwilger/peanut/commit/01b03ac2fe746522274ccc447d0a4387f887e0b7))
+
 ## [1.2.1](https://github.com/jwilger/peanut/compare/v1.2.0...v1.2.1) (2026-12-28)
 
 
