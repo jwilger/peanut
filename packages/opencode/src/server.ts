@@ -152,6 +152,9 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
       const accounting = assignmentAccounting();
       const children = new ChildRegistry();
       const serialize = createKeyedLock();
+      // OpenCode's Session.Info.time.busy is a timestamp of the last busy time, not
+      // a status flag. Track running executions from lifecycle events instead.
+      const runningSessions = new Set<string>();
 
       const getState = (sessionID: string): SessionState => {
         let state = sessions.get(sessionID);
@@ -323,7 +326,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
       async function handleRoleCommand(sessionID: string, rawArgs: string) {
         return serialize(`session:${sessionID}`, async () => {
           const info = await ctx.session.get({ sessionID });
-          if (info.time.busy !== undefined)
+          if (runningSessions.has(sessionID))
             throw new Error("Switch roles between turns");
           const cwd = info.location?.directory ?? ctx.location.directory;
           sessionDirs.set(sessionID, cwd);
@@ -365,6 +368,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
       async function handlePeanutCommand(
         sessionID: string,
         rawArgs: string,
+        delivery: "steer" | "queue" = "steer",
       ): Promise<string> {
         const trimmed = rawArgs.trim();
         const [action, arg, ...rest] = trimmed.split(/\s+/);
@@ -374,9 +378,9 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             action,
           )
         ) {
-          const { info, cwd, available, currentModel } =
+          const { cwd, available, currentModel } =
             await loadModelsAndSession(sessionID);
-          if (info.time.busy !== undefined) {
+          if (runningSessions.has(sessionID)) {
             const msg = "Use setup between turns in an interactive session.";
             await emitNotify(sessionID, msg, "warning");
             return msg;
@@ -401,7 +405,11 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             if (!setup.has(sessionID)) setup.start(sessionID, cwd);
             await emitStateChanged(sessionID);
             const promptText = `${action === "init" ? "Project setup" : "Peanut setup"}: ${trimmed.slice(action.length).trim() || "Help me check what is needed."}`;
-            await ctx.session.prompt({ sessionID, text: promptText });
+            await ctx.session.prompt({
+              sessionID,
+              text: promptText,
+              delivery,
+            });
             return promptText;
           }
           if (action === "review") {
@@ -427,7 +435,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           }
           if (action === "evidence") {
             const text = setup.readEvidence();
-            await ctx.session.prompt({ sessionID, text });
+            await ctx.session.prompt({ sessionID, text, delivery });
             return "Shared aggregate Peanut measurements.";
           }
         }
@@ -437,10 +445,23 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           trimmed === "report end" ||
           trimmed === "report"
         ) {
-          const acctCtx = await opencodeAccountingContext(ctx, sessionID);
+          const acctCtx = await opencodeAccountingContext(
+            ctx,
+            sessionID,
+            !runningSessions.has(sessionID),
+          );
           const assignment = accounting.command(trimmed, acctCtx);
           if (assignment !== undefined) {
-            await emitNotify(sessionID, assignment, "info");
+            if (trimmed === "report start" || assignment.length <= 240) {
+              await emitNotify(sessionID, assignment, "info");
+            } else {
+              await ctx.session.synthetic({
+                sessionID,
+                text: assignment,
+                description: "Peanut assignment report",
+                resume: false,
+              });
+            }
             return assignment;
           }
         }
@@ -468,7 +489,16 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           : trimmed === ""
             ? "Peanut: /peanut setup [request] for personal or project setup in chat; init starts with project settings. review personal|project opens a draft; done exits setup. manual personal|project|sort works without AI. models explains role selection; report start/end bounds assignment usage; report history summarises historical measurements."
             : formatModelsTable(roles, s);
-        await emitNotify(sessionID, text, "info");
+        if (text.length <= 240) {
+          await emitNotify(sessionID, text, "info");
+        } else {
+          await ctx.session.synthetic({
+            sessionID,
+            text,
+            description: trimmed === "" ? "Peanut help" : `Peanut: ${trimmed}`,
+            resume: false,
+          });
+        }
         return text;
       }
 
@@ -978,9 +1008,9 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             name: "peanut",
             description:
               "setup [request] | init [project request] | review | done | manual | models | report",
-            execute: async ({ sessionID, prompt }) => {
+            execute: async ({ sessionID, prompt, delivery }) => {
               try {
-                await handlePeanutCommand(sessionID, prompt.text);
+                await handlePeanutCommand(sessionID, prompt.text, delivery);
               } catch (error) {
                 await emitNotify(
                   sessionID,
@@ -1483,10 +1513,21 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
               event as { data?: { sessionID?: string; id?: string } }
             ).data;
             const sid = data?.sessionID ?? data?.id;
+            if (sid) {
+              if (type === "session.execution.started")
+                runningSessions.add(sid);
+              if (
+                type === "session.execution.succeeded" ||
+                type === "session.execution.interrupted" ||
+                type === "session.execution.failed"
+              )
+                runningSessions.delete(sid);
+            }
             if (
               sid &&
               (type === "session.deleted" || type === "session.archived")
             ) {
+              runningSessions.delete(sid);
               sessions.delete(sid);
               sessionDirs.delete(sid);
               pendingReviewDrafts.delete(sid);

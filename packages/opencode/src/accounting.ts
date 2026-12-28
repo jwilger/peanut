@@ -77,15 +77,13 @@ export function mapSessionMessages(
 export async function opencodeAccountingContext(
   ctx: Plugin.Context,
   sessionID: string,
+  isIdle: boolean,
 ): Promise<AccountingContext> {
-  const [info, messages] = await Promise.all([
-    ctx.session.get({ sessionID }),
-    ctx.session.context({ sessionID }),
-  ]);
+  const messages = await ctx.session.context({ sessionID });
   const entries = mapSessionMessages(messages);
   return {
     sessionId: sessionID,
-    isIdle: info.time.busy === undefined,
+    isIdle,
     hostLabel: "OpenCode",
     entries: () => entries,
   };

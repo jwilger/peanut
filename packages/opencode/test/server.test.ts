@@ -121,7 +121,12 @@ function createHarness(
         id: string;
         location: { directory: string };
         model: { providerID: string; id: string; variant?: string };
-        time: { created: number; updated: number; busy?: number };
+        time: {
+          created: number;
+          updated: number;
+          busy?: number;
+          idle?: number;
+        };
         permissions?: unknown;
         messages: any[];
       }
@@ -136,12 +141,27 @@ function createHarness(
         id,
         location: { directory: dir },
         model,
-        time: { created: 1, updated: 1 },
+        // Real OpenCode sessions retain time.busy from previous turns; it is a
+        // timestamp, not a "currently executing" flag.
+        time: { created: 1, updated: 2, busy: 1, idle: 2 },
         messages: [],
       });
     };
     addSession("ses_a");
     addSession("ses_b");
+
+    let deliverEvent: ((event: unknown) => void) | undefined;
+    const emitEvent = (event: unknown) =>
+      new Promise<void>((resolve) => {
+        const check = () => {
+          if (deliverEvent) {
+            deliverEvent(event);
+            deliverEvent = undefined;
+            resolve();
+          } else setTimeout(check, 5);
+        };
+        check();
+      });
 
     const ctx = {
       app: { version: "2.6.7" },
@@ -200,6 +220,25 @@ function createHarness(
             await onChildPrompt(sessionID, text, harness);
           }
           return { id: "in_1" };
+        },
+        synthetic: async ({
+          sessionID,
+          text,
+          description,
+        }: {
+          sessionID: string;
+          text: string;
+          description?: string;
+        }) => {
+          const s = sessionMap.get(sessionID);
+          if (s)
+            s.messages.push({
+              id: `syn_${s.messages.length + 1}`,
+              type: "synthetic",
+              text,
+              ...(description ? { description } : {}),
+            });
+          return { id: `syn_${sessionID}` };
         },
         wait: async () => {},
         interrupt: async ({ sessionID }: { sessionID: string }) => {
@@ -264,7 +303,13 @@ function createHarness(
         },
       },
       event: {
-        subscribe: async function* () {},
+        subscribe: async function* () {
+          while (true) {
+            yield await new Promise((resolve) => {
+              deliverEvent = resolve;
+            });
+          }
+        },
       },
     } as unknown as Plugin.Context;
 
@@ -281,6 +326,7 @@ function createHarness(
       prompts,
       removed,
       interrupted,
+      emitEvent,
       setAllowSwitch: (v: boolean) => {
         allowSwitch = v;
       },
@@ -777,6 +823,58 @@ test("OpenCode setup chat, RPC draft review/commit, and assignment accounting wo
   assert.match(reportText, /Coordinator: 290 tokens/);
   assert.match(reportText, /Compaction\/summaries: 120 tokens/);
   assert.match(reportText, /Total: 410 tokens/);
+});
+
+test("setup and report start work on sessions that have run prior turns (time.busy timestamp) and pause during execution", async (t) => {
+  const { harness, start } = createHarness(t);
+  await start();
+
+  // ses_a has time.busy = 1 from previous turns; it is NOT currently executing.
+  await harness.runCommand("ses_a", "peanut", "setup Check my routes");
+  const setupCtx = await harness.evalContext("ses_a");
+  assert.equal("setup_inspect" in setupCtx.tools, true);
+  assert.ok(
+    harness.prompts.some((p) => p.text.startsWith("Peanut setup:")),
+    "setup prompt was admitted to the session",
+  );
+  await harness.runCommand("ses_a", "peanut", "done");
+
+  await harness.runCommand("ses_a", "peanut", "report start");
+  assert.ok(
+    harness.rpcEvents.some((e) => {
+      const data = e.data as { message?: string };
+      return data.message?.startsWith("Assignment recording started");
+    }),
+    "report start succeeded on an idle session with prior time.busy",
+  );
+  await harness.runCommand("ses_a", "peanut", "report end");
+
+  // Simulate an active model execution via session.execution.started.
+  await harness.emitEvent({
+    type: "session.execution.started",
+    data: { sessionID: "ses_b" },
+  });
+  // Allow the event-loop iteration to process the delivered event.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await harness.runCommand("ses_b", "role", "project-manager");
+  assert.ok(
+    harness.rpcEvents.some(
+      (e) =>
+        e.name === "notify" &&
+        (e.data as { message?: string }).message ===
+          "Switch roles between turns",
+    ),
+    "role switch refused while session execution is active",
+  );
+
+  await harness.emitEvent({
+    type: "session.execution.succeeded",
+    data: { sessionID: "ses_b" },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  harness.switched.length = 0;
+  await harness.runCommand("ses_b", "role", "project-manager");
+  assert.ok(harness.switched.some((s) => s.sessionID === "ses_b"));
 });
 
 test("stripProjectInstructions removes project AGENTS.md while keeping core instructions", () => {
