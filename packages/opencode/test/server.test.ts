@@ -69,6 +69,8 @@ function createHarness(
   {
     onChildPrompt,
     onDecisions,
+    storage,
+    sharedDirs,
   }: {
     onChildPrompt?: (
       sessionID: string,
@@ -76,20 +78,24 @@ function createHarness(
       harness: any,
     ) => Promise<void>;
     onDecisions?: (input: unknown) => Promise<unknown>;
+    storage?: Map<string, unknown>;
+    sharedDirs?: { cwd: string; agentDir: string };
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "opencode-peanut-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const cwd = join(root, "repo");
-  const agentDir = join(root, "config");
+  const cwd = sharedDirs?.cwd ?? join(root, "repo");
+  const agentDir = sharedDirs?.agentDir ?? join(root, "config");
   mkdirSync(cwd, { recursive: true });
   mkdirSync(agentDir, { recursive: true });
-  execFileSync("git", ["init", "-q"], { cwd });
+  if (!sharedDirs) execFileSync("git", ["init", "-q"], { cwd });
   execFileSync("git", ["config", "user.name", "Fixture"], { cwd });
   execFileSync("git", ["config", "user.email", "fixture@example.invalid"], {
     cwd,
   });
   execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd });
+
+  const storageMap = storage ?? new Map<string, unknown>();
 
   const build = () => {
     const tools = new Map<string, ToolDef>();
@@ -306,6 +312,19 @@ function createHarness(
           if (name === "evaluate") hooks.permission.push(cb);
           return { dispose: async () => {} };
         },
+      },
+      storage: {
+        get: async (key: string) =>
+          storageMap.has(key)
+            ? JSON.parse(JSON.stringify(storageMap.get(key)))
+            : undefined,
+        set: async (key: string, value: unknown) => {
+          storageMap.set(key, JSON.parse(JSON.stringify(value)));
+        },
+        remove: async (key: string) => {
+          storageMap.delete(key);
+        },
+        scan: async () => ({ entries: [] }),
       },
       rpc: {
         register: async (_def: any, handlers: any) => {
@@ -952,6 +971,99 @@ test("session permissions drive model-visible setup/role tool snapshot like Open
   // End setup -> setup tools hidden again, switch_role returns.
   await harness.runCommand("ses_a", "peanut", "done");
   assert.deepEqual(visiblePluginTools("ses_a"), ["switch_role"]);
+});
+
+test("setup drafts persist via ctx.storage and review/commit work on a separate plugin instance", async (t) => {
+  const shared = new Map<string, unknown>();
+  const h1 = createHarness(t, { storage: shared });
+  await h1.start();
+  const h2 = createHarness(t, {
+    storage: shared,
+    sharedDirs: { cwd: h1.harness.cwd, agentDir: h1.harness.agentDir },
+  });
+  await h2.start();
+
+  // Instance 1 starts setup on ses_a and drafts both personal and project configs.
+  await h1.harness.runCommand("ses_a", "peanut", "setup Configure both");
+  assert.equal(
+    await h1.harness.evalPermission("ses_a", "grep").then((e) => e.effect),
+    "allow",
+  );
+  assert.equal(
+    (await h1.harness.evalPermission("ses_a", "shell")).effect,
+    "deny",
+  );
+
+  await h1.harness.callTool("ses_a", "setup_project", {
+    test: "node --test",
+    static: "npm run check",
+    tests: ["test/**", "core/test/**", "packages/*/test/**"],
+  });
+  await h1.harness.callTool("ses_a", "setup_personal", {
+    message: "Standard routes on demo/strong.",
+    strong: ["demo/strong"],
+  });
+
+  // Simulate a busy session when /peanut done is called: done always exits setup immediately.
+  await h1.harness.emitEvent({
+    type: "session.execution.started",
+    data: { sessionID: "ses_b" },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  await h2.harness.runCommand("ses_b", "peanut", "done");
+  const stateAfterDone = await h2.harness.rpcCall("getState", {
+    sessionID: "ses_b",
+  });
+  assert.equal(stateAfterDone.setupActive, false);
+
+  // Instance 2 (never ran setup_personal/setup_project) sees both drafts via getPendingDraft!
+  const personalPreview = await h2.harness.rpcCall("getPendingDraft", {
+    sessionID: "ses_a",
+    scope: "personal",
+  });
+  const projectPreview = await h2.harness.rpcCall("getPendingDraft", {
+    sessionID: "ses_a",
+    scope: "project",
+  });
+  assert.equal(
+    personalPreview.change.path,
+    join(h1.harness.agentDir, "peanut.json"),
+  );
+  assert.equal(
+    projectPreview.change.path,
+    join(h1.harness.cwd, ".peanut.json"),
+  );
+
+  // Instance 2 commits both drafts cleanly (no pendingReviewDrafts map dependency).
+  const c1 = await h2.harness.rpcCall("commitDraft", {
+    sessionID: "ses_a",
+    scope: "personal",
+  });
+  const c2 = await h2.harness.rpcCall("commitDraft", {
+    sessionID: "ses_a",
+    scope: "project",
+  });
+  assert.match(c1.message, /Wrote/);
+  assert.match(c2.message, /Wrote/);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(h1.harness.agentDir, "peanut.json"), "utf8"))
+      .capability.strong,
+    ["demo/strong"],
+  );
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(h1.harness.cwd, ".peanut.json"), "utf8")).paths
+      .tests,
+    ["test/**", "core/test/**", "packages/*/test/**"],
+  );
+
+  // Committing again finds no draft (persisted removal propagated back).
+  await assert.rejects(
+    h1.harness.rpcCall("getPendingDraft", {
+      sessionID: "ses_a",
+      scope: "project",
+    }),
+    /No project draft/,
+  );
 });
 
 test("availableChatModels includes custom models with default (undefined/null) type", () => {

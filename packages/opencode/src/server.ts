@@ -61,7 +61,6 @@ import {
   setupPersonalSchema,
   setupProjectSchema,
   type SetupContext,
-  type SetupDraft,
   type SetupScope,
 } from "peanut-core/setup-chat";
 import { opencodeAccountingContext } from "./accounting.ts";
@@ -145,10 +144,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
 
       const sessions = new Map<string, SessionState>();
       const sessionDirs = new Map<string, string>();
-      const pendingReviewDrafts = new Map<
-        string,
-        Partial<Record<SetupScope, SetupDraft>>
-      >();
+
       const accounting = assignmentAccounting();
       const children = new ChildRegistry();
       const serialize = createKeyedLock();
@@ -301,6 +297,41 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
         },
       });
 
+      const setupStorageKey = (sessionID: string) =>
+        `peanut.setup.session:${sessionID}`;
+
+      // OpenCode runs separate plugin instances per location context and may reload
+      // them on demand. Persist setup sessions/drafts via ctx.storage so RPC review
+      // and hooks on another instance or after reload see the exact same drafts.
+      async function persistSetup(sessionID: string) {
+        const state = setup.snapshot(sessionID);
+        try {
+          if (state)
+            await ctx.storage.set(
+              setupStorageKey(sessionID),
+              JSON.parse(JSON.stringify(state)) as Parameters<
+                typeof ctx.storage.set
+              >[1],
+            );
+          else await ctx.storage.remove(setupStorageKey(sessionID));
+        } catch {
+          // Never fail a turn because storage persistence is unavailable.
+        }
+      }
+
+      async function hydrateSetup(sessionID: string) {
+        try {
+          const state = (await ctx.storage.get(setupStorageKey(sessionID))) as
+            import("peanut-core/setup-chat").SetupSessionState | undefined;
+          setup.restore(
+            sessionID,
+            state && typeof state.cwd === "string" ? state : undefined,
+          );
+        } catch {
+          // Fall back to local in-memory state.
+        }
+      }
+
       const makeSetupContext = (
         sessionID: string,
         cwd: string,
@@ -431,11 +462,21 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
         const trimmed = rawArgs.trim();
         const [action, arg, ...rest] = trimmed.split(/\s+/);
 
-        if (
-          ["setup", "init", "done", "allow", "evidence", "review"].includes(
-            action,
-          )
-        ) {
+        // Exiting setup always succeeds, even mid-turn or after a reload.
+        if (action === "done") {
+          const ended = setup.end(sessionID);
+          await persistSetup(sessionID);
+          permissionCache.delete(sessionID);
+          await syncSessionPermissions(sessionID);
+          await emitStateChanged(sessionID);
+          const msg = ended
+            ? "Setup ended; unsaved drafts discarded."
+            : "Setup is not active.";
+          await emitNotify(sessionID, msg, "info");
+          return msg;
+        }
+
+        if (["setup", "init", "allow", "evidence", "review"].includes(action)) {
           const { cwd, available, currentModel } =
             await loadModelsAndSession(sessionID);
           if (runningSessions.has(sessionID)) {
@@ -443,17 +484,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             await emitNotify(sessionID, msg, "warning");
             return msg;
           }
-          if (action === "done") {
-            const ended = setup.end(sessionID);
-            pendingReviewDrafts.delete(sessionID);
-            await syncSessionPermissions(sessionID);
-            await emitStateChanged(sessionID);
-            const msg = ended
-              ? "Setup ended; unsaved drafts discarded."
-              : "Setup is not active.";
-            await emitNotify(sessionID, msg, "info");
-            return msg;
-          }
+          await hydrateSetup(sessionID);
           if (action === "setup" || action === "init") {
             if (!currentModel) {
               const msg =
@@ -462,6 +493,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
               return msg;
             }
             if (!setup.has(sessionID)) setup.start(sessionID, cwd);
+            await persistSetup(sessionID);
             await syncSessionPermissions(sessionID);
             await emitStateChanged(sessionID);
             const promptText = `${action === "init" ? "Project setup" : "Peanut setup"}: ${trimmed.slice(action.length).trim() || "Help me check what is needed."}`;
@@ -490,6 +522,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
               makeSetupContext(sessionID, cwd, available, currentModel),
               ids,
             );
+            await persistSetup(sessionID);
             await emitNotify(sessionID, msg, "info");
             return msg;
           }
@@ -613,6 +646,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
                   throw new Error(
                     "The user pinned this role with /role. Ask the user to change it.",
                   );
+                await hydrateSetup(sessionID);
                 if (setup.has(sessionID))
                   throw new Error(
                     "Finish setup (/peanut done) before switching roles.",
@@ -978,6 +1012,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
                 directory?: string;
                 offset?: number;
               };
+              await hydrateSetup(toolCtx.sessionID);
               const { cwd, available, currentModel } =
                 await loadModelsAndSession(toolCtx.sessionID);
               return {
@@ -1001,6 +1036,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             input: setupPersonalSchema as unknown as Record<string, unknown>,
             options: { codemode: false },
             execute: async (raw, toolCtx) => {
+              await hydrateSetup(toolCtx.sessionID);
               const { cwd, available, currentModel } =
                 await loadModelsAndSession(toolCtx.sessionID);
               const out = setup.runPersonal(
@@ -1012,6 +1048,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
                 ),
                 raw as Record<string, unknown>,
               );
+              await persistSetup(toolCtx.sessionID);
               await emitStateChanged(toolCtx.sessionID);
               return { content: out };
             },
@@ -1024,6 +1061,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             input: setupProjectSchema as unknown as Record<string, unknown>,
             options: { codemode: false },
             execute: async (raw, toolCtx) => {
+              await hydrateSetup(toolCtx.sessionID);
               const { cwd, available, currentModel } =
                 await loadModelsAndSession(toolCtx.sessionID);
               const out = setup.runProject(
@@ -1040,6 +1078,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
                   tests?: string[];
                 },
               );
+              await persistSetup(toolCtx.sessionID);
               await emitStateChanged(toolCtx.sessionID);
               return { content: out };
             },
@@ -1086,6 +1125,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
       const rpcReg = await ctx.rpc.register(PeanutRpc, {
         getState: async (input) => {
           const { sessionID } = input as { sessionID: string };
+          await hydrateSetup(sessionID);
           const state = getState(sessionID);
           const setupState = setup.get(sessionID);
           return {
@@ -1102,6 +1142,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             scope: SetupScope;
           };
           try {
+            await hydrateSetup(sessionID);
             const { cwd, available, currentModel } =
               await loadModelsAndSession(sessionID);
             const draft = setup.prepareReview(
@@ -1110,12 +1151,6 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             );
             if (!draft)
               return callCtx.error("no_draft", `No ${scope} draft.`, {});
-            let map = pendingReviewDrafts.get(sessionID);
-            if (!map) {
-              map = {};
-              pendingReviewDrafts.set(sessionID, map);
-            }
-            map[scope] = draft;
             return {
               change: {
                 path: draft.change.path,
@@ -1139,22 +1174,26 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             sessionID: string;
             scope: SetupScope;
           };
-          const draft = pendingReviewDrafts.get(sessionID)?.[scope];
-          if (!draft)
-            return callCtx.error(
-              "stale",
-              "Draft changed or expired. Review again.",
-              {},
-            );
           try {
+            await hydrateSetup(sessionID);
             const { cwd, available, currentModel } =
               await loadModelsAndSession(sessionID);
+            const draft = setup.prepareReview(
+              makeSetupContext(sessionID, cwd, available, currentModel),
+              scope,
+            );
+            if (!draft)
+              return callCtx.error(
+                "stale",
+                "Draft changed or expired. Review again.",
+                {},
+              );
             const message = setup.commitReviewedDraft(
               makeSetupContext(sessionID, cwd, available, currentModel),
               scope,
               draft,
             );
-            delete pendingReviewDrafts.get(sessionID)?.[scope];
+            await persistSetup(sessionID);
             await emitStateChanged(sessionID);
             return { message };
           } catch (error) {
@@ -1171,6 +1210,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
         },
         getManualPersonalInputs: async (input, callCtx) => {
           const { sessionID } = input as { sessionID: string };
+          await hydrateSetup(sessionID);
           if (setup.has(sessionID))
             return callCtx.error(
               "invalid",
@@ -1287,6 +1327,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
         },
         getManualProjectInputs: async (input, callCtx) => {
           const { sessionID } = input as { sessionID: string };
+          await hydrateSetup(sessionID);
           if (setup.has(sessionID))
             return callCtx.error(
               "invalid",
@@ -1452,6 +1493,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             return;
           }
 
+          await hydrateSetup(event.sessionID);
           await syncSessionPermissions(event.sessionID);
           delete event.tools.finish;
           const guidance = setup.guidance(event.sessionID);
@@ -1487,6 +1529,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
       registrations.push(
         await ctx.permission.hook("evaluate", async (event) => {
           if (children.has(event.sessionID)) return;
+          await hydrateSetup(event.sessionID);
           if (setup.has(event.sessionID)) {
             const cwd = await sessionCwd(event.sessionID);
             if (event.action === "read") {
@@ -1536,6 +1579,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
       registrations.push(
         await ctx.tool.hook("execute.before", async (event) => {
           if (children.has(event.sessionID)) return;
+          await hydrateSetup(event.sessionID);
           if (setup.has(event.sessionID)) {
             const cwd = await sessionCwd(event.sessionID);
             const blocked = setup.blockTool(
@@ -1557,9 +1601,12 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
       );
 
       registrations.push(
-        await ctx.tool.hook("execute.after", (event) => {
-          if (event.status !== "error") return;
-          setup.onToolError(event.sessionID, event.tool);
+        await ctx.tool.hook("execute.after", async (event) => {
+          await hydrateSetup(event.sessionID);
+          if (event.status === "error") {
+            setup.onToolError(event.sessionID, event.tool);
+            await persistSetup(event.sessionID);
+          }
         }),
       );
 
@@ -1591,8 +1638,9 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
               runningSessions.delete(sid);
               sessions.delete(sid);
               sessionDirs.delete(sid);
-              pendingReviewDrafts.delete(sid);
               setup.clear(sid);
+              permissionCache.delete(sid);
+              void ctx.storage.remove(setupStorageKey(sid)).catch(() => {});
               accounting.clear(sid);
             }
           }

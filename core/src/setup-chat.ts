@@ -506,13 +506,27 @@ export function createSetupEngine({
         "dispatch",
         "subagent",
         "conclude",
-        "grep",
-        "find",
-        "glob",
-        "ls",
       ].includes(toolName)
     )
       return deny;
+    if (
+      ["grep", "glob", "find", "ls"].includes(toolName) &&
+      (typeof input.path === "string" || typeof input.directory === "string")
+    ) {
+      try {
+        const rel =
+          typeof input.path === "string" ? input.path : String(input.directory);
+        const dir = realpathSync(resolve(ctx.cwd, rel));
+        if (
+          !inside(realpathSync(ctx.cwd), dir) ||
+          (existsSync(agentDir) && inside(realpathSync(agentDir), dir)) ||
+          /(^|\/)\.(git|env)(\.|\/|$)/.test(dir)
+        )
+          return deny;
+      } catch {
+        return deny;
+      }
+    }
     if (toolName === "read") {
       if (!ctx.isProjectTrusted() || typeof input.path !== "string")
         return deny;
@@ -633,7 +647,15 @@ export function createSetupEngine({
     draft: SetupDraft,
   ) {
     const session = get(ctx.sessionId);
-    if (session?.drafts[scope] !== draft || draft.needsRevision)
+    const current = session?.drafts[scope];
+    if (
+      !current ||
+      current.change.path !== draft.change.path ||
+      current.change.before !== draft.change.before ||
+      current.change.json !== draft.change.json ||
+      current.needsRevision ||
+      draft.needsRevision
+    )
       throw Error("Draft changed. Review again.");
     if (scope === "personal") checkRoutes(ctx, draft);
     delete session.drafts[scope];
@@ -657,6 +679,20 @@ export function createSetupEngine({
       sessions.has(sessionId) ? prompt : undefined,
     start,
     end,
+    snapshot: (sessionId: string): SetupSessionState | undefined => {
+      const existing = sessions.get(sessionId);
+      return existing
+        ? (JSON.parse(JSON.stringify(existing)) as SetupSessionState)
+        : undefined;
+    },
+    restore: (sessionId: string, state: SetupSessionState | undefined) => {
+      if (!state || typeof state.cwd !== "string") sessions.delete(sessionId);
+      else
+        sessions.set(
+          sessionId,
+          JSON.parse(JSON.stringify(state)) as SetupSessionState,
+        );
+    },
     clear: (sessionId?: string) => {
       if (sessionId === undefined) sessions.clear();
       else sessions.delete(sessionId);
