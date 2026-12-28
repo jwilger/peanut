@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.3](https://github.com/jwilger/peanut/compare/v1.2.2...v1.2.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **opencode:** drive session tool visibility via session permissions ([864c3d9](https://github.com/jwilger/peanut/commit/864c3d91d88fdb0b71d5285802083c2d59dd60bc))
+* **opencode:** include default-typed custom models in chat catalog ([3be234f](https://github.com/jwilger/peanut/commit/3be234fb47ed74b98d62e643d400aa624ca8fd4c))
+
 ## [1.2.2](https://github.com/jwilger/peanut/compare/v1.2.1...v1.2.2) (2026-12-28)
 
 
