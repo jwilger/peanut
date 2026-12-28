@@ -106,6 +106,14 @@ function createHarness(
     const prompts: Array<{ sessionID: string; text: string }> = [];
     const removed: string[] = [];
     const interrupted: string[] = [];
+    const permissionUpdates: Array<{
+      sessionID: string;
+      permissions: Array<{
+        action: string;
+        resource: string;
+        effect: "allow" | "deny" | "ask";
+      }>;
+    }> = [];
     let allowSwitch = true;
     let nextChild = 1;
 
@@ -196,6 +204,23 @@ function createHarness(
         },
         context: async ({ sessionID }: { sessionID: string }) =>
           sessionMap.get(sessionID)?.messages ?? [],
+        update: async ({
+          sessionID,
+          permissions,
+        }: {
+          sessionID: string;
+          permissions?: Array<{
+            action: string;
+            resource: string;
+            effect: "allow" | "deny" | "ask";
+          }>;
+        }) => {
+          const s = sessionMap.get(sessionID);
+          if (s && permissions) {
+            s.permissions = permissions;
+            permissionUpdates.push({ sessionID, permissions });
+          }
+        },
         switchModel: async ({
           sessionID,
           model,
@@ -326,6 +351,7 @@ function createHarness(
       prompts,
       removed,
       interrupted,
+      permissionUpdates,
       emitEvent,
       setAllowSwitch: (v: boolean) => {
         allowSwitch = v;
@@ -875,6 +901,56 @@ test("setup and report start work on sessions that have run prior turns (time.bu
   harness.switched.length = 0;
   await harness.runCommand("ses_b", "role", "project-manager");
   assert.ok(harness.switched.some((s) => s.sessionID === "ses_b"));
+});
+
+test("session permissions drive model-visible setup/role tool snapshot like OpenCode's registry.snapshot", async (t) => {
+  const { harness, start } = createHarness(t);
+  await start();
+
+  // Simulate OpenCode's registry.snapshot filter: tools not denied by session.permissions.
+  const visiblePluginTools = (sessionID: string) => {
+    const rules = (harness.sessionMap.get(sessionID) as any).permissions ?? [];
+    const candidates = [
+      "finish",
+      "conclude",
+      "switch_role",
+      "setup_inspect",
+      "setup_personal",
+      "setup_project",
+    ];
+    return candidates.filter((name) => {
+      let denied = false;
+      for (const r of rules) {
+        if ((r.action === name || r.action === "*") && r.resource === "*")
+          denied = r.effect === "deny";
+      }
+      return !denied;
+    });
+  };
+
+  // Unconfigured session: plain turn -> hides all interactive/setup tools.
+  await harness.evalContext("ses_a");
+  assert.deepEqual(visiblePluginTools("ses_a"), []);
+
+  writeFileSync(
+    join(harness.cwd, ".peanut.json"),
+    JSON.stringify({ checks: { test: "true", static: "true" } }),
+  );
+  // Auto coordination: switch_role visible, conclude and setup tools hidden.
+  await harness.evalContext("ses_a");
+  assert.deepEqual(visiblePluginTools("ses_a"), ["switch_role"]);
+
+  // Start setup via /peanut setup: setup tools become visible, switch_role/conclude hidden.
+  await harness.runCommand("ses_a", "peanut", "setup Help me");
+  assert.deepEqual(visiblePluginTools("ses_a").sort(), [
+    "setup_inspect",
+    "setup_personal",
+    "setup_project",
+  ]);
+
+  // End setup -> setup tools hidden again, switch_role returns.
+  await harness.runCommand("ses_a", "peanut", "done");
+  assert.deepEqual(visiblePluginTools("ses_a"), ["switch_role"]);
 });
 
 test("stripProjectInstructions removes project AGENTS.md while keeping core instructions", () => {

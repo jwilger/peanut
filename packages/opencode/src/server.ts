@@ -155,6 +155,61 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
       // OpenCode's Session.Info.time.busy is a timestamp of the last busy time, not
       // a status flag. Track running executions from lifecycle events instead.
       const runningSessions = new Set<string>();
+      const permissionCache = new Map<string, string>();
+      const MANAGED_ACTIONS = new Set([
+        "finish",
+        "switch_role",
+        "conclude",
+        "setup_inspect",
+        "setup_personal",
+        "setup_project",
+      ]);
+
+      /**
+       * OpenCode V2 builds a session's model tool snapshot from session.permissions
+       * (denying a tool's permission action removes it from the tool list). Context
+       * hooks cannot add tools back, so tool visibility is driven here.
+       */
+      async function syncSessionPermissions(sessionID: string) {
+        const cwd = await sessionCwd(sessionID);
+        const inSetup = setup.has(sessionID);
+        const auto = !inSetup && isCoordinating(sessionID, cwd);
+        const hasRole = !inSetup && Boolean(getState(sessionID).active);
+        const key = JSON.stringify([inSetup, auto, hasRole]);
+        if (permissionCache.get(sessionID) === key) return;
+        try {
+          const info = await ctx.session.get({ sessionID });
+          const kept = (info.permissions ?? []).filter(
+            (rule) =>
+              rule &&
+              typeof (rule as { action?: unknown }).action === "string" &&
+              !MANAGED_ACTIONS.has((rule as { action: string }).action),
+          );
+          const denied = new Set<string>(["finish"]);
+          if (inSetup) {
+            denied.add("switch_role");
+            denied.add("conclude");
+          } else {
+            denied.add("setup_inspect");
+            denied.add("setup_personal");
+            denied.add("setup_project");
+            if (!auto) denied.add("switch_role");
+            if (!hasRole) denied.add("conclude");
+          }
+          const permissions = [
+            ...kept,
+            ...[...denied].map((action) => ({
+              action,
+              resource: "*",
+              effect: "deny" as const,
+            })),
+          ];
+          await ctx.session.update({ sessionID, permissions });
+          permissionCache.set(sessionID, key);
+        } catch {
+          // Never fail a turn on permission sync; execution hooks still enforce.
+        }
+      }
 
       const getState = (sessionID: string): SessionState => {
         let state = sessions.get(sessionID);
@@ -290,6 +345,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
         }
         state.original = undefined;
         state.active = undefined;
+        await syncSessionPermissions(sessionID);
         await emitStateChanged(sessionID);
         return warning;
       }
@@ -319,6 +375,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           };
         }
         state.active = { role, base, concluded: false };
+        await syncSessionPermissions(sessionID);
         await emitStateChanged(sessionID);
         return { from: s.current, to: pick.model, thinking: pick.thinking };
       }
@@ -336,6 +393,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             const warning = await leaveRole(sessionID);
             if (warning) await emitNotify(sessionID, warning, "warning");
             state.mode = choice;
+            await syncSessionPermissions(sessionID);
             await emitStateChanged(sessionID);
             if (choice === "auto" && !hasProjectConfig(cwd)) {
               const msg =
@@ -388,6 +446,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           if (action === "done") {
             const ended = setup.end(sessionID);
             pendingReviewDrafts.delete(sessionID);
+            await syncSessionPermissions(sessionID);
             await emitStateChanged(sessionID);
             const msg = ended
               ? "Setup ended; unsaved drafts discarded."
@@ -403,6 +462,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
               return msg;
             }
             if (!setup.has(sessionID)) setup.start(sessionID, cwd);
+            await syncSessionPermissions(sessionID);
             await emitStateChanged(sessionID);
             const promptText = `${action === "init" ? "Project setup" : "Peanut setup"}: ${trimmed.slice(action.length).trim() || "Help me check what is needed."}`;
             await ctx.session.prompt({
@@ -1392,6 +1452,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
             return;
           }
 
+          await syncSessionPermissions(event.sessionID);
           delete event.tools.finish;
           const guidance = setup.guidance(event.sessionID);
           if (guidance) {
