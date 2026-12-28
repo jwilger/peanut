@@ -3,7 +3,35 @@
   "packages": {
     ".": {
       "release-type": "node",
-      "include-component-in-tag": false
+      "component": "peanut",
+      "include-component-in-tag": false,
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "core/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/pi/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/pi/package.json",
+          "jsonpath": "$.dependencies['peanut-core']"
+        },
+        {
+          "type": "json",
+          "path": "packages/opencode/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/opencode/package.json",
+          "jsonpath": "$.dependencies['peanut-core']"
+        }
+      ]
     }
   }
 }

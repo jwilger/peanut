@@ -19,18 +19,21 @@ npm test
 npm run check
 nix flake check -L
 nix build .#package-check --no-link
-nix build .#package
+nix build .#opencode-package-check --no-link
+nix build .#pi-package
+nix build .#opencode-package --no-link
 ```
 
 Stage intended new files first; Git-based flakes cannot see untracked files.
 The flake also offers `.#test`, `.#typecheck`, `.#lint` and `.#format`.
-Package checks inspect the exact archive, licences and versions and load the
-commands in an isolated offline pi. `result/pi-peanut-<version>.tgz` is a local
-artifact, not a release. Don't rely on the version to distinguish experimental
-revisions. Record the Git commit. Use `--no-link` for other targets to avoid
-replacing `result`.
+Package checks inspect the exact archives, licences and versions, load
+`pi-peanut` in an isolated offline pi, and load `opencode-peanut`'s server and
+RPC entrypoints against its bundled `peanut-core`. `result/pi-peanut-<version>.tgz`
+is a local artifact, not a release. Don't rely on the version to distinguish
+experimental revisions. Record the Git commit. Use `--no-link` for other targets
+to avoid replacing `result`.
 
-## Publish pi-peanut
+## Publish pi-peanut and opencode-peanut
 
 CI runs read-only on PRs and main on x86-64 Linux. Other platforms need native
 checks. On main, `release.yml` also calls that same check before Release Please
@@ -48,12 +51,16 @@ merging. If GitHub suppresses bot PR checks, a maintainer can close and reopen
 the PR to trigger them. Don't bypass required checks.
 
 Check [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) in
-package settings or with `nix shell .#node -c npm trust list pi-peanut` using a
-maintainer login. Expect GitHub `jwilger/peanut`, workflow `release.yml`, no
-environment, direct publish allowed. If absent, an authorized owner can add it:
+package settings or with `nix shell .#node -c npm trust list pi-peanut` (and
+`opencode-peanut`) using a maintainer login. Expect GitHub `jwilger/peanut`,
+workflow `release.yml`, no environment, direct publish allowed. For a brand-new
+package name on npm, npm requires an initial published version before
+`npm trust` can register a trusted publisher (otherwise `POST /-/package/<name>/trust`
+returns `404`). Once the package exists, an authorized owner can add trust:
 
 ```sh
 nix shell .#node -c npm trust github pi-peanut --repo jwilger/peanut --file release.yml --allow-publish
+nix shell .#node -c npm trust github opencode-peanut --repo jwilger/peanut --file release.yml --allow-publish
 ```
 
 Merging the release PR can create a GitHub release and **publish to npm**.

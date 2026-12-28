@@ -7,16 +7,34 @@ const read = (path: string) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const workflow = (name: string) => parse(read(`.github/workflows/${name}.yml`));
 
-test("Release Please tracks the root Node package and emits v<version> tags", () => {
+test("Release Please tracks the root workspace and bumps pi-peanut, opencode-peanut and peanut-core together", () => {
   const config = JSON.parse(read("release-please-config.json"));
-  const pkg = JSON.parse(read("package.json"));
-  assert.equal(pkg.name, "pi-peanut");
-  assert.notEqual(pkg.private, true);
-  assert.deepEqual(config.packages, {
-    ".": { "release-type": "node", "include-component-in-tag": false },
-  });
+  const rootPkg = JSON.parse(read("package.json"));
+  const piPkg = JSON.parse(read("packages/pi/package.json"));
+  const ocPkg = JSON.parse(read("packages/opencode/package.json"));
+  const corePkg = JSON.parse(read("core/package.json"));
+  assert.equal(piPkg.name, "pi-peanut");
+  assert.equal(ocPkg.name, "opencode-peanut");
+  assert.notEqual(piPkg.private, true);
+  assert.notEqual(ocPkg.private, true);
+  assert.equal(rootPkg.version, piPkg.version);
+  assert.equal(piPkg.version, ocPkg.version);
+  assert.equal(piPkg.version, corePkg.version);
+  assert.equal(config.packages["."]["release-type"], "node");
+  assert.equal(config.packages["."].component, "peanut");
+  assert.equal(config.packages["."]["include-component-in-tag"], false);
+  const extraPaths = config.packages["."]["extra-files"].map(
+    (e: { path: string }) => e.path,
+  );
+  for (const path of [
+    "core/package.json",
+    "packages/pi/package.json",
+    "packages/opencode/package.json",
+  ]) {
+    assert.ok(extraPaths.includes(path), path);
+  }
   assert.deepEqual(JSON.parse(read(".release-please-manifest.json")), {
-    ".": pkg.version,
+    ".": rootPkg.version,
   });
 });
 
@@ -76,7 +94,7 @@ test("only checked main pushes manage releases; only new releases or tag retries
   );
 });
 
-test("publish validates release identity, registry status and the single Nix tarball before npm", () => {
+test("publish validates release identity, registry status and both Nix tarballs before npm", () => {
   const { publish } = workflow("release").jobs;
   const script = publish.steps.map((s: { run?: string }) => s.run).join("\n");
   const command = script.indexOf("npm publish");
@@ -87,18 +105,19 @@ test("publish validates release identity, registry status and the single Nix tar
     "refs/tags/$TAG",
     "git merge-base --is-ancestor",
     "releases/latest",
-    "registry.npmjs.org/pi-peanut/",
+    "registry.npmjs.org/$name/",
     "404)",
-    "nix build .#package-check --no-link",
-    "nix build .#package --no-link",
+    'nix build ".#$check_attr" --no-link',
+    'nix build ".#$pkg_attr" --no-link',
     "${#archives[@]}",
     "package/package.json",
     "pi-peanut",
+    "opencode-peanut",
     ".version == $version",
   ]) {
     assert.ok(gates.includes(gate), gate);
   }
-  assert.ok(gates.includes("archive=${archives[0]}"));
+  assert.ok(gates.includes("local archive=${archives[0]}"));
   assert.match(
     script.slice(command).replace(/\\\n\s*/g, ""),
     /^npm publish "\$archive" --access public --provenance --ignore-scripts/,

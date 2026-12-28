@@ -1,8 +1,9 @@
 # Peanut
 
-A pi extension for software development with role contracts instead of a fixed
-workflow. A role specifies what must already be true, what it must leave true,
-which tools it can use and the engineering constraints that matter to it.
+A pi extension and OpenCode V2 plugin for software development with role
+contracts instead of a fixed workflow. A role specifies what must already be
+true, what it must leave true, which tools it can use and the engineering
+constraints that matter to it.
 
 ## Where to look
 
@@ -12,15 +13,28 @@ which tools it can use and the engineering constraints that matter to it.
 - [Roadmap](ROADMAP.md): future work, including [proposed judgment evaluations](docs/research/decision-authority.md).
   See [behavioral comparisons](eval/README.md) for observed results and limits.
 
+## Repository layout
+
+- `core/` (`peanut-core`): shared role contracts (`agents/`), knowledge topics
+  (`knowledge/`), pinned TEML (`vendor/`), Git/TEML/path checks, exact-patch
+  review, calibration math, setup engine, and accounting.
+- `packages/pi` (`pi-peanut`): pi extension, CLI subprocess worker runner,
+  pi-tui review/setup UI, `pi-goal-x`, Rex sidebar, and `peanut_reload`.
+- `packages/opencode` (`opencode-peanut`): OpenCode V2 server plugin (`.`),
+  typed RPC contract (`./rpc`), and OpenTUI/SolidJS TUI plugin (`./tui`).
+
 ## Development
 
 With Nix flakes enabled, run `nix develop` from the checkout root. The shell
 provides Node, npm, pi and the locked dependencies; skip `npm ci` in this shell.
-Run `nix flake check` for the same checks as CI or `nix build .#package` for
-`result/pi-peanut-<version>.tgz`. See [development, releases and recovery](docs/releases.md)
+Run `nix flake check` for the same checks as CI, `nix build .#pi-package` for
+`pi-peanut-<version>.tgz`, or `nix build .#opencode-package` for
+`opencode-peanut-<version>.tgz`. See [development, releases and recovery](docs/releases.md)
 for individual targets, prerequisites and recovery.
 
 ## Try it
+
+### In pi
 
 Install the latest public release with `pi install npm:pi-peanut`. Restart pi
 or use `/reload`. The default branch can be ahead of the published version.
@@ -30,8 +44,38 @@ Requires Git, Node 22.24 or newer and `pi` on PATH (tested on Linux with pi
 outside the Nix shell. Then, from a trusted Git project:
 
 ```sh
-pi -e /absolute/path/to/peanut
+pi -e /absolute/path/to/peanut/packages/pi
 ```
+
+### In OpenCode V2
+
+Add `opencode-peanut` (or a local checkout path to `packages/opencode`) to
+`plugins` in `~/.config/opencode/opencode.jsonc` or your project's
+`opencode.jsonc`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["opencode-peanut"]
+}
+```
+
+For an unreleased checkout, run `npm ci` first and point to the local package:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["/absolute/path/to/peanut/packages/opencode"]
+}
+```
+
+One entry loads both the server plugin (`.`) and the TUI plugin (`./tui`).
+OpenCode enforces role tool limits through its permission rules and hooks
+(including nested Code Mode calls and `patch`), runs dispatched workers and
+verifiers in isolated ephemeral sessions, uses native `decision` models for
+optional classifier triage, and stores personal model mappings and logs in
+`~/.config/opencode/peanut.json` and `~/.config/opencode/peanut.jsonl`.
+`pi-goal-x`, the Rex goal sidebar, and `peanut_reload` are pi-only.
 
 For persistent local development, install a separate verified snapshot, not
 the editing tree. Use only one Peanut source at a time.
@@ -200,7 +244,9 @@ See [the onboarding trial](docs/onboarding.md) for real results and limitations.
 
 ## Project settings
 
-Create `.pi/peanut.json` at the working directory root. Example for a Node project:
+Create `.peanut.json` at the working directory root (existing `.pi/peanut.json`
+files continue to be read and updated in place on both pi and OpenCode).
+Example for a Node project:
 
 ```json
 {
@@ -232,7 +278,8 @@ exclude inherited instructions, pi's own prompt and tool schemas.
 
 ## Personal model mapping
 
-Optional `~/.pi/agent/peanut.json` (or pi's configured agent directory):
+Optional `~/.pi/agent/peanut.json` (or pi's configured agent directory) for pi,
+or `~/.config/opencode/peanut.json` (respecting `XDG_CONFIG_HOME`) for OpenCode:
 
 ```json
 {

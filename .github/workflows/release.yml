@@ -47,7 +47,7 @@ jobs:
       needs.please.outputs.sha == github.sha) ||
       (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'))
     runs-on: ubuntu-latest
-    concurrency: npm-pi-peanut
+    concurrency: npm-peanut
     permissions:
       contents: read
       id-token: write
@@ -72,34 +72,46 @@ jobs:
             jq -e --arg tag "$TAG" '.tag_name == $tag'
           jq -e --arg version "${TAG#v}" '
             .name == "pi-peanut" and .version == $version and .private != true
-          ' package.json
+          ' packages/pi/package.json
+          jq -e --arg version "${TAG#v}" '
+            .name == "opencode-peanut" and .version == $version and .private != true
+          ' packages/opencode/package.json
       # v32.1.1
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
-      - name: Publish the checked Nix package unless already published
+      - name: Publish the checked Nix packages unless already published
         shell: bash
         run: |
           set -euo pipefail
-          version=$(jq -er .version package.json)
-          url="https://registry.npmjs.org/pi-peanut/$version"
-          status=$(curl -sS -o /dev/null -w '%{http_code}' "$url")
-          case "$status" in
-            200) echo "Already published pi-peanut@$version"; exit 0 ;;
-            404) ;;
-            *) echo "Unexpected registry status: $status" >&2; exit 1 ;;
-          esac
+          publish_one() {
+            local name=$1 pkg_json=$2 check_attr=$3 pkg_attr=$4
+            local version
+            version=$(jq -er .version "$pkg_json")
+            local url="https://registry.npmjs.org/$name/$version"
+            local status
+            status=$(curl -sS -o /dev/null -w '%{http_code}' "$url")
+            case "$status" in
+              200) echo "Already published $name@$version"; return 0 ;;
+              404) ;;
+              *) echo "Unexpected registry status for $name: $status" >&2; exit 1 ;;
+            esac
 
-          # Validate this runner's actual archive, not only the CI rebuild.
-          nix build .#package-check --no-link
-          out=$(nix build .#package --no-link --print-out-paths)
-          shopt -s nullglob
-          archives=("$out"/*.tgz)
-          [[ ${#archives[@]} == 1 && -f "${archives[0]}" ]]
-          archive=${archives[0]}
-          tar -xOf "$archive" package/package.json |
-            jq -e --arg version "$version" '
-              .name == "pi-peanut" and .version == $version
-              and .private != true
-            '
-          nix shell .#node --command \
-            npm publish "$archive" --access public --provenance \
-              --ignore-scripts
+            # Validate this runner's actual archive, not only the CI rebuild.
+            nix build ".#$check_attr" --no-link
+            local out
+            out=$(nix build ".#$pkg_attr" --no-link --print-out-paths)
+            shopt -s nullglob
+            local archives=("$out"/*.tgz)
+            [[ ${#archives[@]} == 1 && -f "${archives[0]}" ]]
+            local archive=${archives[0]}
+            tar -xOf "$archive" package/package.json |
+              jq -e --arg name "$name" --arg version "$version" '
+                .name == $name and .version == $version
+                and .private != true
+              '
+            nix shell .#node --command \
+              npm publish "$archive" --access public --provenance \
+                --ignore-scripts
+          }
+
+          publish_one pi-peanut packages/pi/package.json package-check pi-package
+          publish_one opencode-peanut packages/opencode/package.json opencode-package-check opencode-package

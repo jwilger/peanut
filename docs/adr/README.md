@@ -9,6 +9,7 @@ For the current rules see [ARCHITECTURE.md](../../ARCHITECTURE.md). The [first a
 - [5. Remember delivery obligations, not a schedule](0005-finish-first.md) (superseded by ADR 7)
 - [6. Resume public releases without coupling local use to npm](0006-public-releases.md)
 - [7. Leave delivery state with Git and the forge](0007-forge-owned-delivery.md)
+- [8. Support OpenCode V2 alongside pi over a shared core](0008-opencode-host.md)
 
 ## Writing new records
 

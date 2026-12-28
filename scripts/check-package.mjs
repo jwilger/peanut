@@ -10,32 +10,46 @@ import {
 import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
+const pkgRoot = join(root, "packages", "pi");
+const coreRoot = join(root, "core");
 const home = realpathSync(process.argv[3]);
 assert.equal(home, realpathSync(process.env.HOME));
 const packed = join(home, "package");
 const archive = process.argv[2];
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
-const files = [
-  "package.json",
-  "README.md",
-  "index.ts",
-  "vendor/LICENSE",
-  "vendor/LICENSE.yaml",
-  "vendor/README.md",
-  "vendor/teml.mjs",
-];
-if (existsSync(join(root, "LICENSE"))) files.push("LICENSE");
-for (const [dir, suffixes] of [
-  ["src", [".ts", ".mjs"]],
-  ["agents", [".md"]],
-  ["knowledge", [".md"]],
-]) {
-  const names = readdirSync(join(root, dir)).filter((name) =>
-    suffixes.some((suffix) => name.endsWith(suffix)),
-  );
-  assert.ok(names.length, `Empty ${dir}`);
-  for (const name of names) files.push(`${dir}/${name}`);
+
+function listDirFiles(base, rel = "") {
+  const dir = rel ? join(base, rel) : base;
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) return listDirFiles(base, path);
+    assert.ok(entry.isFile(), `Unexpected entry: ${path}`);
+    return [path];
+  });
 }
+
+const files = ["package.json", "README.md", "LICENSE", "index.ts"];
+for (const name of readdirSync(join(pkgRoot, "src")).filter(
+  (n) => n.endsWith(".ts") || n.endsWith(".mjs"),
+)) {
+  files.push(`src/${name}`);
+}
+
+const corePkg = "node_modules/peanut-core";
+const coreExpected = new Set([
+  `${corePkg}/package.json`,
+  ...["src", "agents", "knowledge", "vendor"].flatMap((dir) =>
+    listDirFiles(coreRoot, dir).map((f) => `${corePkg}/${f}`),
+  ),
+]);
+
+const goalPackage = "node_modules/pi-goal-x";
+const goalEntry = `${goalPackage}/extensions/goal.ts`;
+const goalExpected = new Set(listDirFiles(root, goalPackage));
+assert.ok(
+  goalExpected.has(goalEntry),
+  `Missing installed extension: ${goalEntry}`,
+);
 
 // Reject links, duplicate members and unexpected paths before extraction.
 const list = (flags) =>
@@ -45,30 +59,15 @@ const list = (flags) =>
 const entries = list("-tzf");
 const details = list("-tvzf");
 assert.equal(entries.length, details.length);
-const goalPackage = "node_modules/pi-goal-x";
-const goalEntry = `${goalPackage}/extensions/goal.ts`;
-function installedFiles(dir) {
-  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap(
-    (entry) => {
-      const path = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) return installedFiles(path);
-      assert.ok(entry.isFile(), `Unexpected installed entry: ${path}`);
-      return [path];
-    },
-  );
-}
-const goalExpected = new Set(installedFiles(goalPackage));
-assert.ok(
-  goalExpected.has(goalEntry),
-  `Missing installed extension: ${goalEntry}`,
-);
 assert.equal(
   new Set(entries).size,
   entries.length,
   "Duplicate archive members",
 );
+
 const expected = new Set(files.map((file) => `package/${file}`));
 const goalFiles = [];
+const coreFiles = [];
 for (const [i, entry] of entries.entries()) {
   const parts = entry.replace(/\/$/, "").split("/");
   assert.ok(
@@ -77,21 +76,32 @@ for (const [i, entry] of entries.entries()) {
     ),
     `Invalid archive path: ${entry}`,
   );
-  const bundled =
+  const bundledGoal =
     entry.startsWith(`package/${goalPackage}/`) &&
+    !parts.slice(3).includes("node_modules");
+  const bundledCore =
+    entry.startsWith(`package/${corePkg}/`) &&
     !parts.slice(3).includes("node_modules");
   if (
     details[i].startsWith("d") &&
-    (bundled ||
-      /^package\/(?:(src|agents|knowledge|vendor|node_modules)\/)?$/.test(
-        entry,
-      ))
+    (bundledGoal ||
+      bundledCore ||
+      /^package\/(?:(src|node_modules)\/)?$/.test(entry))
   )
     continue;
-  if (bundled && details[i].startsWith("-")) {
+  if (bundledGoal && details[i].startsWith("-")) {
     const file = entry.slice("package/".length);
     assert.ok(goalExpected.delete(file), `Unexpected bundled file: ${file}`);
     goalFiles.push(file);
+    continue;
+  }
+  if (bundledCore && details[i].startsWith("-")) {
+    const file = entry.slice("package/".length);
+    assert.ok(
+      coreExpected.delete(file),
+      `Unexpected bundled core file: ${file}`,
+    );
+    coreFiles.push(file);
     continue;
   }
   assert.ok(
@@ -101,19 +111,22 @@ for (const [i, entry] of entries.entries()) {
 }
 assert.equal(expected.size, 0, `Missing: ${[...expected].join(", ")}`);
 assert.equal(
+  coreExpected.size,
+  0,
+  `Missing bundled core files: ${[...coreExpected].join(", ")}`,
+);
+assert.equal(
   goalExpected.size,
   0,
   `Missing bundled files: ${[...goalExpected].join(", ")}`,
 );
+
 execFileSync("tar", ["-xzf", archive, "-C", home]);
 
-const manifest = json(join(root, "package.json"));
-const lock = json(join(root, "package-lock.json"));
+const manifest = json(join(pkgRoot, "package.json"));
 const pkg = json(join(packed, "package.json"));
-for (const item of [manifest, lock, lock.packages[""], pkg]) {
-  assert.equal(item.name, "pi-peanut");
-  assert.equal(item.version, manifest.version, "Package version mismatch");
-}
+assert.equal(pkg.name, "pi-peanut");
+assert.equal(pkg.version, manifest.version, "Package version mismatch");
 assert.deepEqual(pkg, manifest);
 assert.ok(pkg.keywords.includes("pi-package"));
 assert.deepEqual(pkg.pi.extensions, ["./index.ts", `./${goalEntry}`]);
@@ -121,15 +134,26 @@ assert.equal(
   json(join(packed, goalPackage, "package.json")).version,
   pkg.dependencies["pi-goal-x"],
 );
+assert.equal(
+  json(join(packed, corePkg, "package.json")).version,
+  pkg.dependencies["peanut-core"],
+);
+
 for (const file of files) {
   if (file === "package.json") continue;
   const contents = readFileSync(join(packed, file));
   assert.ok(
-    contents.length && contents.equals(readFileSync(join(root, file))),
+    contents.length && contents.equals(readFileSync(join(pkgRoot, file))),
     `Empty or changed: ${file}`,
   );
 }
-
+for (const file of coreFiles) {
+  const rel = file.slice(`${corePkg}/`.length);
+  assert.ok(
+    readFileSync(join(packed, file)).equals(readFileSync(join(coreRoot, rel))),
+    `Changed bundled core file: ${file}`,
+  );
+}
 for (const file of goalFiles) {
   assert.ok(
     readFileSync(join(packed, file)).equals(readFileSync(join(root, file))),
@@ -137,8 +161,10 @@ for (const file of goalFiles) {
   );
 }
 
-// Use the checkout's installed dependencies, but only the extracted extensions.
+// Use the checkout's installed dependencies, but only the extracted extensions
+// (and the bundled peanut-core inside packed/node_modules/peanut-core).
 symlinkSync(join(root, "node_modules"), join(home, "node_modules"), "dir");
+assert.ok(existsSync(join(packed, corePkg, "src", "runtime.ts")));
 const output = execFileSync(
   join(root, "node_modules/.bin/pi"),
   [

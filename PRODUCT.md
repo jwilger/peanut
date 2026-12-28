@@ -1,6 +1,6 @@
 # Peanut: a personal engineering workbench
 
-Direction agreed 18 December 2026. Help John do effective, opinionated software engineering in pi. Use real work to explore how people, AI and conventional software should share decisions. Keep experiments cheap enough that the workbench accelerates the projects it serves rather than becoming a prerequisite for starting them.
+Direction agreed 18 December 2026 (extended to OpenCode V2 in [ADR 8](docs/adr/0008-opencode-host.md)). Help John do effective, opinionated software engineering in pi and OpenCode. Use real work to explore how people, AI and conventional software should share decisions. Keep experiments cheap enough that the workbench accelerates the projects it serves rather than becoming a prerequisite for starting them.
 
 ## What earns a place here?
 

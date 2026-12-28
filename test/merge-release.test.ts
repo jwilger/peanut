@@ -21,7 +21,7 @@ const pr = {
   isDraft: false,
   isCrossRepository: false,
   author: { is_bot: true, login: "app/github-actions" },
-  headRefName: "release-please--branches--main--components--pi-peanut",
+  headRefName: "release-please--branches--main--components--peanut",
   baseRefName: "main",
   headRefOid: head,
   baseRefOid: base,

@@ -1,0 +1,802 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import type { Plugin } from "@opencode/plugin";
+import { createPeanutPlugin } from "../src/server.ts";
+import { stripProjectInstructions } from "../src/child.ts";
+
+type ToolDef = {
+  name: string;
+  description: string;
+  input: unknown;
+  execute: (
+    input: unknown,
+    ctx: {
+      sessionID: string;
+      agent: string;
+      messageID: string;
+      id: string;
+      signal: AbortSignal;
+      progress: () => Promise<void>;
+    },
+  ) => Promise<{ content?: string; metadata?: Record<string, unknown> }>;
+};
+
+type CommandDef = {
+  name: string;
+  description?: string;
+  execute: (input: {
+    sessionID: string;
+    prompt: { text: string };
+    delivery: "steer" | "queue";
+  }) => Promise<void>;
+};
+
+function makeModel(
+  providerID: string,
+  id: string,
+  type: "chat" | "decision" = "chat",
+  variants: string[] = ["none", "low", "medium", "high"],
+) {
+  return {
+    id,
+    modelID: id,
+    providerID,
+    type,
+    name: id,
+    capabilities: { tools: type === "chat", input: ["text"], output: ["text"] },
+    variants: variants.map((v) => ({ id: v })),
+    time: { released: 1 },
+    cost: [{ input: 1, output: 2, cache: { read: 0.1, write: 0.2 } }],
+    status: "active" as const,
+    enabled: true,
+    limit: { context: 128_000, output: 16_384 },
+  };
+}
+
+function createHarness(
+  t: TestContext,
+  {
+    onChildPrompt,
+    onDecisions,
+  }: {
+    onChildPrompt?: (
+      sessionID: string,
+      text: string,
+      harness: any,
+    ) => Promise<void>;
+    onDecisions?: (input: unknown) => Promise<unknown>;
+  } = {},
+) {
+  const root = mkdtempSync(join(tmpdir(), "opencode-peanut-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, "repo");
+  const agentDir = join(root, "config");
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(agentDir, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd });
+  execFileSync("git", ["config", "user.name", "Fixture"], { cwd });
+  execFileSync("git", ["config", "user.email", "fixture@example.invalid"], {
+    cwd,
+  });
+  execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd });
+
+  const build = () => {
+    const tools = new Map<string, ToolDef>();
+    const commands = new Map<string, CommandDef>();
+    const hooks = {
+      context: [] as Array<(e: any) => Promise<void> | void>,
+      permission: [] as Array<(e: any) => Promise<void> | void>,
+      toolBefore: [] as Array<(e: any) => Promise<void> | void>,
+      toolAfter: [] as Array<(e: any) => Promise<void> | void>,
+    };
+    let rpcHandlers: Record<string, (input: any, ctx: any) => Promise<any>> =
+      {};
+    const rpcEvents: Array<{ name: string; data: unknown }> = [];
+    const switched: Array<{ sessionID: string; model: any }> = [];
+    const prompts: Array<{ sessionID: string; text: string }> = [];
+    const removed: string[] = [];
+    const interrupted: string[] = [];
+    let allowSwitch = true;
+    let nextChild = 1;
+
+    const models = [
+      makeModel("demo", "base"),
+      makeModel("demo", "strong"),
+      makeModel("demo", "judge", "decision", []),
+    ];
+
+    const sessionMap = new Map<
+      string,
+      {
+        id: string;
+        location: { directory: string };
+        model: { providerID: string; id: string; variant?: string };
+        time: { created: number; updated: number; busy?: number };
+        permissions?: unknown;
+        messages: any[];
+      }
+    >();
+
+    const addSession = (
+      id: string,
+      dir = cwd,
+      model = { providerID: "demo", id: "base", variant: "medium" },
+    ) => {
+      sessionMap.set(id, {
+        id,
+        location: { directory: dir },
+        model,
+        time: { created: 1, updated: 1 },
+        messages: [],
+      });
+    };
+    addSession("ses_a");
+    addSession("ses_b");
+
+    const ctx = {
+      app: { version: "2.6.7" },
+      location: {
+        directory: cwd,
+        project: { id: "proj_1", directory: cwd, canonical: cwd },
+      },
+      options: {},
+      model: {
+        list: async () => ({
+          location: { directory: cwd },
+          data: models,
+        }),
+      },
+      session: {
+        create: async (input: any) => {
+          const id = `ses_child_${nextChild++}`;
+          sessionMap.set(id, {
+            id,
+            location: { directory: input?.location?.directory ?? cwd },
+            model: input?.model ?? { providerID: "demo", id: "base" },
+            time: { created: 1, updated: 1 },
+            permissions: input?.permissions,
+            messages: [],
+          });
+          return sessionMap.get(id)!;
+        },
+        get: async ({ sessionID }: { sessionID: string }) => {
+          const s = sessionMap.get(sessionID);
+          if (!s) throw new Error(`Unknown session: ${sessionID}`);
+          return s;
+        },
+        context: async ({ sessionID }: { sessionID: string }) =>
+          sessionMap.get(sessionID)?.messages ?? [],
+        switchModel: async ({
+          sessionID,
+          model,
+        }: {
+          sessionID: string;
+          model: any;
+        }) => {
+          if (!allowSwitch) throw new Error("Switch rejected");
+          switched.push({ sessionID, model });
+          const s = sessionMap.get(sessionID);
+          if (s) s.model = model;
+        },
+        prompt: async ({
+          sessionID,
+          text,
+        }: {
+          sessionID: string;
+          text: string;
+        }) => {
+          prompts.push({ sessionID, text });
+          if (sessionID.startsWith("ses_child_") && onChildPrompt) {
+            await onChildPrompt(sessionID, text, harness);
+          }
+          return { id: "in_1" };
+        },
+        wait: async () => {},
+        interrupt: async ({ sessionID }: { sessionID: string }) => {
+          interrupted.push(sessionID);
+          return { interrupted: true };
+        },
+        remove: async ({ sessionID }: { sessionID: string }) => {
+          removed.push(sessionID);
+          sessionMap.delete(sessionID);
+        },
+        hook: async (name: string, cb: (e: any) => Promise<void> | void) => {
+          if (name === "context") hooks.context.push(cb);
+          return { dispose: async () => {} };
+        },
+      },
+      tool: {
+        transform: async (cb: (editor: any) => void) => {
+          cb({
+            add: (def: ToolDef) => tools.set(def.name, def),
+          });
+          return { dispose: async () => {} };
+        },
+        hook: async (name: string, cb: (e: any) => Promise<void> | void) => {
+          if (name === "execute.before") hooks.toolBefore.push(cb);
+          if (name === "execute.after") hooks.toolAfter.push(cb);
+          return { dispose: async () => {} };
+        },
+      },
+      command: {
+        transform: async (cb: (editor: any) => void) => {
+          cb({
+            add: (def: CommandDef) => commands.set(def.name, def),
+          });
+          return { dispose: async () => {} };
+        },
+      },
+      permission: {
+        hook: async (name: string, cb: (e: any) => Promise<void> | void) => {
+          if (name === "evaluate") hooks.permission.push(cb);
+          return { dispose: async () => {} };
+        },
+      },
+      rpc: {
+        register: async (_def: any, handlers: any) => {
+          rpcHandlers = handlers;
+          return {
+            dispose: async () => {},
+            events: {
+              emit: async (name: string, data: unknown) => {
+                rpcEvents.push({ name, data });
+              },
+            },
+          };
+        },
+      },
+      experimental: {
+        generate: {
+          decisions: async (input: unknown) => {
+            if (onDecisions) return onDecisions(input);
+            return { answers: [], cost: 0, tokens: { input: 0, output: 0 } };
+          },
+        },
+      },
+      event: {
+        subscribe: async function* () {},
+      },
+    } as unknown as Plugin.Context;
+
+    const harness = {
+      cwd,
+      agentDir,
+      ctx,
+      tools,
+      commands,
+      hooks,
+      sessionMap,
+      rpcEvents,
+      switched,
+      prompts,
+      removed,
+      interrupted,
+      setAllowSwitch: (v: boolean) => {
+        allowSwitch = v;
+      },
+      rpcCall: async (name: string, input: unknown) => {
+        const handler = rpcHandlers[name];
+        assert.ok(handler, `Missing RPC handler ${name}`);
+        const res = await handler(input, {
+          signal: new AbortController().signal,
+          error: (type: string, message: string, data?: unknown) => ({
+            __rpcError: true,
+            type,
+            message,
+            data,
+          }),
+        });
+        if (res && typeof res === "object" && "__rpcError" in res) {
+          const err = new Error(res.message) as Error & { type: string };
+          err.type = res.type;
+          throw err;
+        }
+        return res;
+      },
+      callTool: async (
+        sessionID: string,
+        name: string,
+        input: unknown,
+        signal = new AbortController().signal,
+      ) => {
+        const def = tools.get(name);
+        assert.ok(def, `Missing tool ${name}`);
+        for (const cb of hooks.toolBefore) {
+          await cb({
+            tool: name,
+            sessionID,
+            agent: "build",
+            messageID: "m1",
+            id: "c1",
+            codemode: false,
+            input,
+          });
+        }
+        try {
+          const res = await def.execute(input, {
+            sessionID,
+            agent: "build",
+            messageID: "m1",
+            id: "c1",
+            signal,
+            progress: async () => {},
+          });
+          for (const cb of hooks.toolAfter) {
+            await cb({
+              tool: name,
+              sessionID,
+              agent: "build",
+              messageID: "m1",
+              id: "c1",
+              codemode: false,
+              input,
+              status: "completed",
+              result: res,
+            });
+          }
+          return res;
+        } catch (error) {
+          for (const cb of hooks.toolAfter) {
+            await cb({
+              tool: name,
+              sessionID,
+              agent: "build",
+              messageID: "m1",
+              id: "c1",
+              codemode: false,
+              input,
+              status: "error",
+              error,
+            });
+          }
+          throw error;
+        }
+      },
+      runCommand: async (sessionID: string, name: string, text: string) => {
+        const cmd = commands.get(name);
+        assert.ok(cmd, `Missing command ${name}`);
+        await cmd.execute({
+          sessionID,
+          prompt: { text },
+          delivery: "steer",
+        });
+      },
+      evalContext: async (
+        sessionID: string,
+        extraTools: string[] = [
+          "read",
+          "grep",
+          "glob",
+          "edit",
+          "write",
+          "patch",
+          "shell",
+          "dispatch",
+          "conclude",
+          "switch_role",
+          "finish",
+          "setup_inspect",
+          "setup_personal",
+          "setup_project",
+          "mcp_extra",
+        ],
+        system: any[] = [],
+      ) => {
+        const event = {
+          sessionID,
+          agent: "build",
+          model: sessionMap.get(sessionID)?.model,
+          system,
+          messages: [],
+          options: {},
+          tools: Object.fromEntries(
+            extraTools.map((n) => [n, { description: n, input: {} }]),
+          ),
+        };
+        for (const cb of hooks.context) await cb(event);
+        return event;
+      },
+      evalPermission: async (
+        sessionID: string,
+        action: string,
+        resources: string[] = ["*"],
+      ) => {
+        const event = {
+          sessionID,
+          action,
+          resources,
+          effect: "allow" as "allow" | "ask" | "deny",
+          message: undefined as string | undefined,
+        };
+        for (const cb of hooks.permission) await cb(event);
+        return event;
+      },
+    };
+    return harness;
+  };
+  const harness = build();
+  const plugin = createPeanutPlugin({ agentDir });
+  return {
+    harness,
+    start: async () => {
+      const cleanup = await plugin.setup(harness.ctx);
+      if (cleanup) t.after(() => cleanup());
+    },
+  };
+}
+
+test("OpenCode server plugin coordinates configured projects and isolates concurrent sessions", async (t) => {
+  const { harness, start } = createHarness(t);
+  await start();
+
+  // Unconfigured project stays plain OpenCode.
+  const plain = await harness.evalContext("ses_a");
+  assert.equal("switch_role" in plain.tools, false);
+  assert.equal("conclude" in plain.tools, false);
+  assert.equal("finish" in plain.tools, false);
+  assert.equal(plain.system.length, 0);
+
+  // Configure shared .peanut.json + personal strong model.
+  writeFileSync(
+    join(harness.cwd, ".peanut.json"),
+    JSON.stringify({ checks: { test: "true", static: "true" } }),
+  );
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+
+  // Auto coordination exposes switch_role and coordination instructions with OpenCode tool names.
+  const coord = await harness.evalContext("ses_a");
+  assert.equal("switch_role" in coord.tools, true);
+  assert.equal("conclude" in coord.tools, false);
+  assert.match(coord.system[0].text, /no role contract is active/i);
+  assert.match(coord.system[0].text, /\bshell\b/);
+  assert.match(coord.system[0].text, /\bglob\b/);
+
+  // Session A adopts facilitator -> switches to demo/strong#high, denies shell, allows edit.
+  const adopted = await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Model notes slice",
+  });
+  assert.match(adopted.content ?? "", /adopted facilitator/);
+  assert.deepEqual(harness.switched.at(-1), {
+    sessionID: "ses_a",
+    model: { providerID: "demo", id: "strong", variant: "high" },
+  });
+  const permA = await harness.evalPermission("ses_a", "shell");
+  assert.equal(permA.effect, "deny");
+  assert.match(permA.message ?? "", /facilitator cannot use shell/);
+  assert.equal((await harness.evalPermission("ses_a", "edit")).effect, "allow");
+
+  // Session B remains independent in coordination mode with shell allowed!
+  assert.equal(
+    (await harness.evalPermission("ses_b", "shell")).effect,
+    "allow",
+  );
+  const ctxA = await harness.evalContext("ses_a");
+  const ctxB = await harness.evalContext("ses_b");
+  assert.equal("conclude" in ctxA.tools, true);
+  assert.equal("conclude" in ctxB.tools, false);
+  assert.equal("switch_role" in ctxB.tools, true);
+
+  // Session A returns to coordinator and restores original model.
+  await harness.callTool("ses_a", "switch_role", {
+    role: "coordinator",
+    reason: "Done modelling",
+  });
+  assert.deepEqual(harness.switched.at(-1), {
+    sessionID: "ses_a",
+    model: { providerID: "demo", id: "base", variant: "medium" },
+  });
+  assert.equal(
+    (await harness.evalPermission("ses_a", "shell")).effect,
+    "allow",
+  );
+});
+
+test("OpenCode ephemeral worker runs isolated, strips context when requested, records usage and cleans up", async (t) => {
+  const seenChildTools: Record<string, string[]> = {};
+  const seenChildSystems: Record<string, any[]> = {};
+  const { harness, start } = createHarness(t, {
+    onChildPrompt: async (sessionID, text, h) => {
+      const ctxEvent = await h.evalContext(
+        sessionID,
+        [
+          "read",
+          "grep",
+          "glob",
+          "edit",
+          "write",
+          "patch",
+          "shell",
+          "finish",
+          "mcp_extra",
+        ],
+        [
+          {
+            type: "text",
+            text: "Core date\n\nProject AGENTS.md",
+            metadata: {
+              experimental: {
+                instructions: [
+                  { key: "core/date", text: "Core date" },
+                  { key: "project/AGENTS.md", text: "Project AGENTS.md" },
+                ],
+              },
+            },
+          },
+        ],
+      );
+      const roleMatch = /name: ([a-z-]+)/.exec(text)?.[1] ?? "unknown";
+      seenChildTools[roleMatch] = Object.keys(ctxEvent.tools).sort();
+      seenChildSystems[roleMatch] = ctxEvent.system;
+
+      const session = h.sessionMap.get(sessionID)!;
+      session.messages.push({
+        id: `msg_${sessionID}`,
+        type: "assistant",
+        agent: "build",
+        model: session.model,
+        time: { created: 1 },
+        finish: "stop",
+        cost: 0.02,
+        tokens: {
+          input: 100,
+          output: 40,
+          reasoning: 10,
+          cache: { read: 0, write: 0 },
+        },
+        content: [
+          {
+            type: "tool",
+            name: "read",
+            state: {
+              status: "completed",
+              input: { path: "app.js" },
+              content: [{ type: "text", text: "read app.js ok" }],
+            },
+          },
+        ],
+      });
+
+      const count = Number(/exactly (\d+) numbered/.exec(text)?.[1] ?? 0);
+      const summary =
+        roleMatch === "verifier"
+          ? Array.from(
+              { length: count },
+              (_, i) => `${i + 1} PASS app.js:1 verified`,
+            ).join("\n")
+          : "Checked app.js.\nEvidence: app.js:1 read ok\nUnverified: none";
+      await h.callTool(sessionID, "finish", { status: "done", summary });
+    },
+  });
+  await start();
+
+  writeFileSync(
+    join(harness.cwd, ".peanut.json"),
+    JSON.stringify({
+      checks: { test: "true", static: "true" },
+      roles: { investigator: { context: false } },
+    }),
+  );
+  writeFileSync(join(harness.cwd, "app.js"), "export const x = 1;\n");
+
+  const result = await harness.callTool("ses_a", "dispatch", {
+    role: "investigator",
+    objective: "Inspect app.js",
+    boundary: "app.js only",
+    result: "Short summary",
+  });
+  assert.match(result.content ?? "", /^done:/);
+  // Investigator is read-only and had context: false -> stripped AGENTS.md and shell/edit/mcp.
+  assert.deepEqual(seenChildTools.investigator, [
+    "finish",
+    "glob",
+    "grep",
+    "read",
+  ]);
+  assert.equal(seenChildSystems.investigator[0].text, "Core date");
+  // Verifier kept project context and had read-only tools + finish.
+  assert.deepEqual(seenChildTools.verifier, ["finish", "glob", "grep", "read"]);
+  assert.match(seenChildSystems.verifier[0].text, /Project AGENTS\.md/);
+  // Both child sessions were interrupted on finish and removed afterward.
+  assert.equal(harness.interrupted.length, 2);
+  assert.equal(harness.removed.length, 2);
+});
+
+test("OpenCode classifier triage uses generate.decisions and triggers strong review on risk", async (t) => {
+  const launched: string[] = [];
+  let decisionCalls = 0;
+  const { harness, start } = createHarness(t, {
+    onDecisions: async (input: any) => {
+      decisionCalls++;
+      return {
+        answers: input.questions.map((q: { name: string }) => ({
+          type: "predicate",
+          name: q.name,
+          probability:
+            q.name === "security"
+              ? 0.95
+              : ["objective", "boundary", "result"].includes(q.name)
+                ? 0.95
+                : 0.05,
+        })),
+        cost: 0.001,
+        tokens: { input: 50, output: 10 },
+      };
+    },
+    onChildPrompt: async (sessionID, text, h) => {
+      const role = /name: ([a-z-]+)/.exec(text)?.[1] ?? "unknown";
+      launched.push(role);
+      const session = h.sessionMap.get(sessionID)!;
+      session.messages.push({
+        id: `m_${sessionID}`,
+        type: "assistant",
+        agent: "build",
+        model: session.model,
+        time: { created: 1 },
+        finish: "stop",
+        cost: 0.01,
+        tokens: {
+          input: 10,
+          output: 10,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
+        content: [],
+      });
+      const count = Number(/exactly (\d+) numbered/.exec(text)?.[1] ?? 0);
+      const summary =
+        role === "verifier"
+          ? Array.from(
+              { length: count },
+              (_, i) => `${i + 1} PASS a:1 ok`,
+            ).join("\n")
+          : "Done.\nEvidence: a:1 ok\nUnverified: none";
+      await h.callTool(sessionID, "finish", { status: "done", summary });
+    },
+  });
+  await start();
+
+  writeFileSync(
+    join(harness.cwd, ".peanut.json"),
+    JSON.stringify({ checks: { test: "true", static: "true" } }),
+  );
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({
+      classifier: "demo/judge",
+      capability: { strong: ["demo/strong"], standard: ["demo/base"] },
+    }),
+  );
+
+  const res = await harness.callTool("ses_a", "dispatch", {
+    role: "investigator",
+    objective: "Audit auth token validation",
+    boundary: "auth.ts",
+    result: "Findings",
+  });
+  assert.match(res.content ?? "", /^done:/);
+  assert.equal(decisionCalls, 2); // brief check + worker summary human check
+  assert.deepEqual(launched, ["investigator", "reviewer", "verifier"]);
+});
+
+test("OpenCode setup chat, RPC draft review/commit, and assignment accounting work end to end", async (t) => {
+  const { harness, start } = createHarness(t);
+  await start();
+
+  // Start /peanut setup
+  await harness.runCommand("ses_a", "peanut", "setup Configure project");
+  const setupCtx = await harness.evalContext("ses_a");
+  assert.equal("setup_project" in setupCtx.tools, true);
+  assert.equal("switch_role" in setupCtx.tools, false);
+  // Setup blocks shell and .env reads
+  assert.equal((await harness.evalPermission("ses_a", "shell")).effect, "deny");
+  assert.equal(
+    (await harness.evalPermission("ses_a", "read", [".env"])).effect,
+    "deny",
+  );
+
+  // Draft project config -> writes to shared .peanut.json on commitDraft RPC!
+  await harness.callTool("ses_a", "setup_project", {
+    test: "node --test",
+    static: "npm run check",
+    tests: ["test/**"],
+  });
+  const pending = await harness.rpcCall("getPendingDraft", {
+    sessionID: "ses_a",
+    scope: "project",
+  });
+  assert.equal(pending.change.path, join(harness.cwd, ".peanut.json"));
+  const committed = await harness.rpcCall("commitDraft", {
+    sessionID: "ses_a",
+    scope: "project",
+  });
+  assert.match(committed.message, /\.peanut\.json/);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(harness.cwd, ".peanut.json"), "utf8")),
+    {
+      checks: { test: "node --test", static: "npm run check" },
+      paths: { tests: ["test/**"] },
+    },
+  );
+  await harness.runCommand("ses_a", "peanut", "done");
+
+  // Assignment accounting over OpenCode session messages
+  await harness.runCommand("ses_a", "peanut", "report start");
+  harness.sessionMap.get("ses_a")!.messages.push(
+    {
+      id: "m1",
+      type: "assistant",
+      agent: "build",
+      model: { providerID: "demo", id: "base", variant: "medium" },
+      time: { created: 1 },
+      finish: "stop",
+      cost: 0.015,
+      tokens: {
+        input: 200,
+        output: 50,
+        reasoning: 25,
+        cache: { read: 10, write: 5 },
+      },
+      content: [],
+    },
+    {
+      id: "m2",
+      type: "compaction",
+      status: "completed",
+      reason: "auto",
+      summary: "condensed",
+      time: { created: 2 },
+      cost: 0.005,
+      tokens: {
+        input: 100,
+        output: 20,
+        reasoning: 0,
+        cache: { read: 0, write: 0 },
+      },
+    },
+  );
+  const reportText = (
+    await harness.rpcCall("runPeanutCommand", {
+      sessionID: "ses_a",
+      args: "report end",
+    })
+  ).message as string;
+  assert.match(reportText, /Coordinator: 290 tokens/);
+  assert.match(reportText, /Compaction\/summaries: 120 tokens/);
+  assert.match(reportText, /Total: 410 tokens/);
+});
+
+test("stripProjectInstructions removes project AGENTS.md while keeping core instructions", () => {
+  const stripped = stripProjectInstructions([
+    {
+      type: "text",
+      text: "Date\n\nEnv\n\nProject rules",
+      metadata: {
+        experimental: {
+          instructions: [
+            { key: "core/date", text: "Date" },
+            { key: "core/environment", text: "Env" },
+            { key: "project/AGENTS.md", text: "Project rules" },
+          ],
+        },
+      },
+    },
+    { type: "text", text: "Plain system part" },
+  ]);
+  assert.equal(stripped.length, 2);
+  assert.equal(stripped[0].text, "Date\n\nEnv");
+  assert.equal(stripped[1].text, "Plain system part");
+});

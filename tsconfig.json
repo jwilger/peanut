@@ -8,5 +8,12 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["index.ts", "src", "test"]
+  "include": [
+    "core/src",
+    "core/test",
+    "packages/pi/index.ts",
+    "packages/pi/src",
+    "packages/pi/test",
+    "test"
+  ]
 }

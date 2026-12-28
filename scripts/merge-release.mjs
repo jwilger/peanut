@@ -70,8 +70,7 @@ function readReleaseSubject(number, head, base) {
     pr.isCrossRepository !== false ||
     pr.author?.login !== "app/github-actions" ||
     pr.author?.is_bot !== true ||
-    pr.headRefName !==
-      "release-please--branches--main--components--pi-peanut" ||
+    pr.headRefName !== "release-please--branches--main--components--peanut" ||
     pr.baseRefName !== "main" ||
     !/^chore\(main\): release \d+\.\d+\.\d+$/.test(subject)
   )

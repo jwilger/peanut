@@ -1,0 +1,47 @@
+{
+  "name": "opencode-peanut",
+  "version": "1.1.2",
+  "license": "MIT",
+  "description": "Contract-based agents for software development in OpenCode",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jwilger/peanut.git",
+    "directory": "packages/opencode"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./src/server.ts",
+    "./tui": "./src/tui.tsx",
+    "./rpc": "./src/rpc.ts"
+  },
+  "dependencies": {
+    "diff": "8.0.4",
+    "peanut-core": "1.1.2",
+    "typebox": "1.3.27",
+    "yaml": "2.9.1"
+  },
+  "bundledDependencies": [
+    "peanut-core"
+  ],
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.0.0",
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.6.7",
+    "@opentui/core": "0.9.19",
+    "@opentui/solid": "0.9.19",
+    "solid-js": "1.9.12"
+  }
+}

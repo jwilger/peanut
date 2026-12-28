@@ -1,6 +1,7 @@
 # 1. Use pi as a personal workbench
 
 Accepted direction · 18 December 2026
+Partially superseded by [ADR 8](0008-opencode-host.md) for host exclusivity (Peanut now supports both pi and OpenCode V2 over a shared core while still avoiding a standalone general runtime).
 
 John wanted to get back to doing engineering work in pi. The earlier system's rigid recovery paths and large instruction context were costly. Building a general runtime before returning to real work would reproduce that cost at a different level.
 
