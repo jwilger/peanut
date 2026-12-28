@@ -38,6 +38,20 @@
     "@opentui/solid": ">=0.8.0",
     "solid-js": ">=1.9.0"
   },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    },
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@opencode/plugin": "2.6.7",
     "@opentui/core": "0.9.19",
