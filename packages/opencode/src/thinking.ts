@@ -28,7 +28,9 @@ export function availableChatModels(
   models: readonly OpenCodeModel[],
 ): CatalogModel[] {
   return models
-    .filter((m) => m.enabled && m.type === "chat" && m.capabilities.tools)
+    .filter(
+      (m) => m.enabled && (m.type ?? "chat") === "chat" && m.capabilities.tools,
+    )
     .map(toCatalogModel);
 }
 

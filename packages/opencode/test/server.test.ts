@@ -13,6 +13,7 @@ import test, { type TestContext } from "node:test";
 import type { Plugin } from "@opencode/plugin";
 import { createPeanutPlugin } from "../src/server.ts";
 import { stripProjectInstructions } from "../src/child.ts";
+import { availableChatModels } from "../src/thinking.ts";
 
 type ToolDef = {
   name: string;
@@ -951,6 +952,18 @@ test("session permissions drive model-visible setup/role tool snapshot like Open
   // End setup -> setup tools hidden again, switch_role returns.
   await harness.runCommand("ses_a", "peanut", "done");
   assert.deepEqual(visiblePluginTools("ses_a"), ["switch_role"]);
+});
+
+test("availableChatModels includes custom models with default (undefined/null) type", () => {
+  const models = [
+    { ...makeModel("splash", "qwen4-unbound"), type: undefined },
+    { ...makeModel("opencode", "judge"), type: "decision" },
+  ] as any;
+  const available = availableChatModels(models);
+  assert.deepEqual(
+    available.map((m) => `${m.provider}/${m.id}`),
+    ["splash/qwen4-unbound"],
+  );
 });
 
 test("stripProjectInstructions removes project AGENTS.md while keeping core instructions", () => {
