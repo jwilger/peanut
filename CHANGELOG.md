@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.4](https://github.com/jwilger/peanut/compare/v1.2.3...v1.2.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **opencode:** persist setup drafts via storage and relax read-only setup blocks ([8532674](https://github.com/jwilger/peanut/commit/85326743869180d9593485e3c0c57bb37875fc9f))
+
 ## [1.2.3](https://github.com/jwilger/peanut/compare/v1.2.2...v1.2.3) (2026-12-28)
 
 
