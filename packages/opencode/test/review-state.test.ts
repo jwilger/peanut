@@ -84,3 +84,14 @@ test("review state blocks writing when viewport is too small or destination cann
     undefined,
   );
 });
+
+test("TSX entrypoints declare @jsxImportSource @opentui/solid pragma for node_modules Bun loading", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const file of ["../src/tui.tsx", "../src/review-panel.tsx"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.ok(
+      source.startsWith("/** @jsxImportSource @opentui/solid */"),
+      `${file} must carry the @jsxImportSource pragma because Bun ignores tsconfig.json inside node_modules`,
+    );
+  }
+});
