@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.1](https://github.com/jwilger/peanut/compare/v1.2.0...v1.2.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **opencode:** add jsxImportSource pragma to published TSX plugin files ([5f0ade4](https://github.com/jwilger/peanut/commit/5f0ade45982e35165aee9610e41d990a65fef8eb))
+* **opencode:** track active executions instead of misreading time.busy ([0b37239](https://github.com/jwilger/peanut/commit/0b37239ed9c02d8580757021d12f901458c5e81d))
+
 ## [1.2.0](https://github.com/jwilger/peanut/compare/v1.1.2...v1.2.0) (2026-12-28)
 
 
