@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.5](https://github.com/jwilger/peanut/compare/v1.2.4...v1.2.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **opencode:** show Peanut command output directly ([a4aa63a](https://github.com/jwilger/peanut/commit/a4aa63af818d7ca10432e6b2b95a68c21869167c))
+
 ## [1.2.4](https://github.com/jwilger/peanut/compare/v1.2.3...v1.2.4) (2026-12-28)
 
 
