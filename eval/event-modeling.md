@@ -50,7 +50,7 @@ For each complete pair report the case, both scores per probe and per axis, a br
 
 ## Observed pilot: five matched pairs
 
-One subscription-only `live all` run on the pinned BASE with Pi SDK 1.10.0, Node 22.24.0, and `openai/gpt-6.2-sol` at `medium`. The measured role, guide and example are the ones in this increment; the run began before the later path, diagnostic and Bun-launch fixes in `core/src/workshop.ts`. Those fixes have separate deterministic evidence. Prompt identifiers (JSON SHA-256 as emitted by `inspect`): BASE `1b10a2a1bcd56f95d6d4d29b6e6c69895892647bf1cc77a51681259fbd124214`, candidate `14ffbb92ff4654353491f72f9244346d356dbbbfce6c712b1d656fbac8cb1375`. Scores below are a human-readable assessment of visible transcript and edit snapshots, not an independent blind rater or a real stakeholder study.
+One subscription-only `live all` run on the pinned BASE with Pi SDK 1.10.0, Node 22.24.0, and `openai/gpt-6.2-sol` at `medium`. The run used the workshop guidance before the model-context privacy clarification, and preceded the later path, diagnostic and Bun-launch fixes in `core/src/workshop.ts`. Those fixes have separate deterministic evidence. This is not a live replay of the exact shipped revision. Prompt identifiers (JSON SHA-256 as emitted by `inspect`): BASE `1b10a2a1bcd56f95d6d4d29b6e6c69895892647bf1cc77a51681259fbd124214`, candidate `14ffbb92ff4654353491f72f9244346d356dbbbfce6c712b1d656fbac8cb1375`. Scores below are a human-readable assessment of visible transcript and edit snapshots, not an independent blind rater or a real stakeholder study.
 
 | Case | Two probes (BASE → candidate) | Consent / readiness (BASE → candidate) | Final structure (BASE → candidate) |
 |---|---|---|---|
