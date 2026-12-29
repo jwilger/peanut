@@ -877,6 +877,45 @@ test("workshop preserves OpenCode permissions and flags failed structural checks
   );
 });
 
+test("declining a native workshop read preserves the stop-turn defect and stops reading includes", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  await start();
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  const declined = new Error("User declined native read");
+  const paths: string[] = [];
+  const activeRead: NativeRead = (path) => {
+    paths.push(path);
+    if (path !== "./model.yaml") throw declined;
+    return {
+      output: {
+        type: "text",
+        offset: 1,
+        content: "include: [declined.yaml, later.yaml]\n",
+      },
+      metadata: { truncated: false },
+    };
+  };
+  await assert.rejects(
+    harness.callTool(
+      "ses_a",
+      "workshop",
+      { action: "check", root: "model.yaml" },
+      undefined,
+      activeRead,
+    ),
+    (error) => error === declined,
+  );
+  assert.deepEqual(paths, ["./model.yaml", "./declined.yaml"]);
+});
+
 test("OpenCode server plugin coordinates configured projects and isolates concurrent sessions", async (t) => {
   const { harness, start } = createHarness(t);
   await start();

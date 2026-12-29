@@ -1,5 +1,5 @@
 import { Tool } from "@opencode/plugin/effect";
-import { Effect } from "effect";
+import { Effect, Exit, type Cause } from "effect";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import {
@@ -30,9 +30,10 @@ export function workshopTool(directory: string, guard: WorkshopGuard) {
         // Nested host calls need the invocation's Effect context, including the
         // working environment for this step. Plugin setup's context is not it.
         const runtime = yield* Effect.context<never>();
-        return yield* Effect.tryPromise({
+        const { result, nativeFailure } = yield* Effect.tryPromise({
           try: async (signal) => {
             await guard(context.sessionID);
+            let nativeFailure: Cause.Cause<Tool.Error> | undefined;
             const result = await runWorkshop(directory, input, {
               signal,
               readText: async (path) => {
@@ -40,9 +41,15 @@ export function workshopTool(directory: string, guard: WorkshopGuard) {
                   throw Error(
                     "OpenCode did not provide a native model reader.",
                   );
-                const { output, metadata } = await Effect.runPromiseWith(
-                  runtime,
-                )(context.tool.call("read", { path: `./${path}` }), { signal });
+                const read = await Effect.runPromiseExitWith(runtime)(
+                  context.tool.call("read", { path: `./${path}` }),
+                  { signal },
+                );
+                if (Exit.isFailure(read)) {
+                  nativeFailure = read.cause;
+                  throw Error(`Unable to read ${path}`);
+                }
+                const { output, metadata } = read.value;
                 if (
                   metadata?.truncated !== false ||
                   !Value.Check(wholeText, output)
@@ -53,13 +60,7 @@ export function workshopTool(directory: string, guard: WorkshopGuard) {
                 return output.content;
               },
             });
-            if (result.isError) throw new Error(result.text);
-            return {
-              content: result.text.replace(
-                /^Local SVG: /,
-                "Local SVG on OpenCode server: ",
-              ),
-            };
+            return { result, nativeFailure };
           },
           catch: (error) =>
             new Tool.Error({
@@ -67,6 +68,17 @@ export function workshopTool(directory: string, guard: WorkshopGuard) {
               error,
             }),
         });
+        // Preserve native causes, including permission-decline defects that
+        // the host recognizes as stopping the turn, rather than squashing them.
+        if (nativeFailure) return yield* Effect.failCause(nativeFailure);
+        if (result.isError)
+          return yield* new Tool.Error({ message: result.text });
+        return {
+          content: result.text.replace(
+            /^Local SVG: /,
+            "Local SVG on OpenCode server: ",
+          ),
+        };
       }),
   } satisfies Tool.Info;
 }
