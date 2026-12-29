@@ -71,6 +71,7 @@ function createHarness(
     onDecisions,
     storage,
     sharedDirs,
+    workspaceID,
   }: {
     onChildPrompt?: (
       sessionID: string,
@@ -80,6 +81,7 @@ function createHarness(
     onDecisions?: (input: unknown) => Promise<unknown>;
     storage?: Map<string, unknown>;
     sharedDirs?: { cwd: string; agentDir: string };
+    workspaceID?: string;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "opencode-peanut-"));
@@ -182,6 +184,7 @@ function createHarness(
       app: { version: "2.6.7" },
       location: {
         directory: cwd,
+        workspaceID,
         project: { id: "proj_1", directory: cwd, canonical: cwd },
       },
       options: {},
@@ -632,6 +635,37 @@ test("local workshop tools belong only to the active facilitator session", async
   await assert.rejects(
     harness.callTool("ses_b", "workshop", { action: "guide" }),
     /active facilitator/,
+  );
+});
+
+test("workspace workshop keeps guidance available without opening server model files", async (t) => {
+  const { harness, start } = createHarness(t, { workspaceID: "wrk_remote" });
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(join(harness.cwd, "local.yaml"), "slices: []\n");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  await start();
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  // The public session API omits workspace identity; its directory string
+  // by itself cannot distinguish the workspace from the server's files.
+  for (const action of ["check", "render", "diff"] as const)
+    await assert.rejects(
+      harness.callTool("ses_a", "workshop", {
+        action,
+        root: "local.yaml",
+        ...(action === "diff" ? { before: "local.yaml" } : {}),
+      }),
+      /requires a local OpenCode session/,
+    );
+  assert.match(
+    (await harness.callTool("ses_a", "workshop", { action: "guide" }))
+      .content ?? "",
+    /workshop/i,
   );
 });
 

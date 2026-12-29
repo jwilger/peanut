@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -712,22 +713,31 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
                 throw new Error(
                   "Workshop tools require an active facilitator in a trusted project, outside setup.",
                 );
-              const result = await runWorkshop(
-                await sessionCwd(sessionID),
-                input,
-                {
-                  signal,
-                  authorizeRead: (path) =>
-                    ctx.permission.assert({
-                      sessionID,
-                      agent,
-                      action: "read",
-                      resources: [path],
-                      save: [],
-                      source: { type: "tool", messageID, id },
-                    }),
-                },
-              );
+              if (!Value.Check(workshopParameters, input))
+                throw new Error("Invalid workshop arguments.");
+              // The tool registry belongs to this plugin location. The public
+              // session RPC omits workspaceID even for workspace sessions.
+              const { directory, workspaceID } = ctx.location;
+              if (
+                workspaceID &&
+                input.action !== "guide" &&
+                input.action !== "example"
+              )
+                throw new Error(
+                  "Reading workshop models requires a local OpenCode session, not a workspace-backed location.",
+                );
+              const result = await runWorkshop(directory, input, {
+                signal,
+                authorizeRead: (path) =>
+                  ctx.permission.assert({
+                    sessionID,
+                    agent,
+                    action: "read",
+                    resources: [path],
+                    save: [],
+                    source: { type: "tool", messageID, id },
+                  }),
+              });
               if (result.isError) throw new Error(result.text);
               return { content: result.text };
             },
