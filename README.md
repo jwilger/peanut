@@ -198,9 +198,13 @@ perspective. A mode switch isn't approval to proceed. See the
   and OpenCode, its `workshop` tool loads an original `guide` or `example`,
   `check`s a canonical `root` and its included files, `render`s it as an SVG in
   a private local temp directory, or shows a source `diff` against an earlier
-  local `before` root and its parts. Use project-relative paths. It uses the
-  bundled TEML CLI without a shell, upload or viewer link. These diagnostics
-  don't establish information completeness, business correctness, consent or
+  local `before` root and its parts. Use project-relative paths. The bundled
+  TEML CLI runs locally without a shell or an external viewer. The SVG stays
+  on disk; source diffs and diagnostics enter the session's model context and
+  can reach the configured model provider. Before reading or comparing a
+  private model, use a model route approved for that data. Project trust and
+  file access aren't permission to disclose it. These diagnostics don't
+  establish information completeness, business correctness, consent or
   authorization. A useful draft can be handed back without calling it ready.
 - The project-manager lets pi choose a proportionate approach to a direct
   request or approved slice. Ask, for example, to _deliver AddNote locally,
