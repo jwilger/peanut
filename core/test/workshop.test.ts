@@ -186,6 +186,22 @@ test("diff reports an incomplete comparison when it cannot resolve a root's incl
   }
 });
 
+test("a truncated diff of included parts reports failure with partial evidence", async (t) => {
+  const { cwd, put } = project(t);
+  put("before/root.yaml", root);
+  put("after/root.yaml", root);
+  put("before/parts/repairs.yaml", part);
+  put("after/parts/repairs.yaml", `${part}# ${"changed ".repeat(1500)}\n`);
+  const diff = await runWorkshop(cwd, {
+    action: "diff",
+    before: "before/root.yaml",
+    root: "after/root.yaml",
+  });
+  assert.match(diff.text, /parts\/repairs\.yaml/);
+  assert.match(diff.text, /Comparison truncated/);
+  assert.equal(diff.isError, true);
+});
+
 test("original examples are available without a project model", async (t) => {
   const { cwd, put } = project(t);
   const guide = await runWorkshop(cwd, { action: "guide" });

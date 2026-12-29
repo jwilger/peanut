@@ -138,7 +138,7 @@ import assert from "node:assert/strict";
 import serverPlugin from ${JSON.stringify(join(packed, "src", "server.ts"))};
 import { PeanutRpc } from ${JSON.stringify(join(packed, "src", "rpc.ts"))};
 assert.equal(serverPlugin.id, "peanut");
-assert.equal(typeof serverPlugin.setup, "function");
+assert.equal(typeof serverPlugin.effect, "function");
 assert.equal(PeanutRpc.id, "peanut");
 console.log("Verified opencode-peanut server + rpc");
 `,

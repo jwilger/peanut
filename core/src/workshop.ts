@@ -11,15 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createTwoFilesPatch } from "diff";
@@ -62,7 +54,12 @@ const disclaimer =
 type Access = {
   signal?: AbortSignal;
   authorizeRead?: (projectPath: string) => Promise<void>;
+  readText?: (projectPath: string) => Promise<string>;
 };
+type ReadModel = (
+  path: string,
+  budget: number,
+) => Promise<{ text: string; length: number }>;
 class ReadDenied extends Error {}
 
 function local(path: string) {
@@ -153,16 +150,28 @@ async function readModel(
   }
 }
 
-async function capture(
-  cwd: string,
-  path: string,
-  access: Access,
-  strictIncludes = false,
-) {
-  const root = local(path);
-  const parent = dirname(root);
-  const main = await readModel(cwd, root, limit, access);
-  const files = new Map([[basename(root), main.text]]);
+async function reader(cwd: string, access: Access): Promise<ReadModel> {
+  const { readText, signal } = access;
+  if (!readText) {
+    const project = await realpath(cwd);
+    return (path, budget) => readModel(project, path, budget, access);
+  }
+  return async (path, budget) => {
+    signal?.throwIfAborted();
+    const text = await readText(path);
+    signal?.throwIfAborted();
+    const length = Buffer.byteLength(text);
+    if (length > budget)
+      throw Error("Workshop model exceeds the 2 MiB total limit.");
+    return { text, length };
+  };
+}
+
+async function capture(path: string, read: ReadModel, strictIncludes = false) {
+  const root = posix.normalize(local(path));
+  const parent = posix.dirname(root);
+  const main = await read(root, limit);
+  const files = new Map([[posix.basename(root), main.text]]);
   const parsed = model(main.text);
   const includes = parsed?.include;
   if (
@@ -182,9 +191,9 @@ async function capture(
     for (const part of includes) {
       if (typeof part !== "string") continue; // CLI reports the malformed include.
       const file = local(part);
-      const name = join(file);
+      const name = posix.normalize(file);
       if (files.has(name)) continue;
-      const entry = await readModel(cwd, join(parent, file), remaining, access);
+      const entry = await read(local(posix.join(parent, file)), remaining);
       files.set(name, entry.text);
       remaining -= entry.length;
     }
@@ -214,7 +223,7 @@ function compare(
   before: Awaited<ReturnType<typeof capture>>,
   after: typeof before,
 ) {
-  const roots = [basename(before.root), basename(after.root)];
+  const roots = [posix.basename(before.root), posix.basename(after.root)];
   const oldText = before.files.get(roots[0])!;
   const newText = after.files.get(roots[1])!;
   before.files.delete(roots[0]);
@@ -247,14 +256,23 @@ function compare(
       { timeout: 500 },
     );
     if (patch === undefined)
-      return `${result}\nComparison incomplete: diff took too long for ${newName}.`;
+      return {
+        text: `${result}\nComparison incomplete: diff took too long for ${newName}.`,
+        isError: true,
+      };
     result += patch;
     if (result.length > 9000)
-      return `${result.slice(0, 9000)}\nComparison truncated.`;
+      return {
+        text: `${result.slice(0, 9000)}\nComparison truncated.`,
+        isError: true,
+      };
   }
-  return (
-    result || "No source differences between these model roots and their parts."
-  );
+  return {
+    text:
+      result ||
+      "No source differences between these model roots and their parts.",
+    isError: false,
+  };
 }
 
 async function cli(
@@ -265,10 +283,10 @@ async function cli(
   // The CLI sees only the copied model bytes, never the project's other files.
   const scratch = await mkdtemp(join(tmpdir(), "peanut-teml-source-"));
   try {
-    const parent = join(scratch, dirname(model.root));
+    const parent = join(scratch, posix.dirname(model.root));
     for (const [name, text] of model.files) {
       const path = join(parent, name);
-      await mkdir(dirname(path), { recursive: true });
+      await mkdir(join(parent, posix.dirname(name)), { recursive: true });
       await writeFile(path, text, { flag: "wx", mode: 0o600 });
     }
     const args = [teml, action, `./${model.root}`];
@@ -357,14 +375,11 @@ export async function runWorkshop(
           ? "Supply the earlier root in before and the current root in root."
           : "Supply the canonical model in root, with no before argument.",
       );
-    const project = await realpath(cwd);
-    const current = await capture(project, root, access, action === "diff");
+    const read = await reader(cwd, access);
+    const current = await capture(root, read, action === "diff");
     if (action === "diff") {
       if (!before) throw Error("Supply the earlier root in before.");
-      return {
-        text: compare(await capture(project, before, access, true), current),
-        isError: false,
-      };
+      return compare(await capture(before, read, true), current);
     }
     return await cli(action, current, access.signal);
   } catch (error) {
