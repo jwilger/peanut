@@ -1,6 +1,6 @@
 {
   "name": "peanut-core",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "private": true,
   "license": "MIT",
   "description": "Shared contract engine, checks, setup and accounting for Peanut",
