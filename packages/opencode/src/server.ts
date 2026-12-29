@@ -545,16 +545,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           );
           const assignment = accounting.command(trimmed, acctCtx);
           if (assignment !== undefined) {
-            if (trimmed === "report start" || assignment.length <= 240) {
-              await emitNotify(sessionID, assignment, "info");
-            } else {
-              await ctx.session.synthetic({
-                sessionID,
-                text: assignment,
-                description: "Peanut assignment report",
-                resume: false,
-              });
-            }
+            await emitNotify(sessionID, assignment, "info");
             return assignment;
           }
         }
@@ -582,16 +573,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           : trimmed === ""
             ? "Peanut: /peanut setup [request] for personal or project setup in chat; init starts with project settings. review personal|project opens a draft; done exits setup. manual personal|project|sort works without AI. models explains role selection; report start/end bounds assignment usage; report history summarises historical measurements."
             : formatModelsTable(roles, s);
-        if (text.length <= 240) {
-          await emitNotify(sessionID, text, "info");
-        } else {
-          await ctx.session.synthetic({
-            sessionID,
-            text,
-            description: trimmed === "" ? "Peanut help" : `Peanut: ${trimmed}`,
-            resume: false,
-          });
-        }
+        await emitNotify(sessionID, text, "info");
         return text;
       }
 
