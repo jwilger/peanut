@@ -87,8 +87,11 @@ export function workshopTool(
                 // OpenCode's reader can substitute a similarly named sibling.
                 // The read result names the opened path only in its display header.
                 const prefix = `Read file ${requested}, `;
+                const first = content?.[0];
                 const header =
-                  typeof content === "string" ? content.split("\n", 1)[0] : "";
+                  first && typeof first !== "string" && first.type === "text"
+                    ? first.text.split("\n", 1)[0]
+                    : "";
                 if (
                   !header.startsWith(prefix) ||
                   !/^(?:0 lines|lines 1-[1-9]\d*)$/.test(

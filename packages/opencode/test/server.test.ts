@@ -22,7 +22,12 @@ type NativeRead = (path: string) => Tool.Result;
 function nativeText(path: string, text: string): Tool.Result {
   const lines = text ? text.trimEnd().split("\n").length : 0;
   return {
-    content: `Read file ${path}, ${lines ? `lines 1-${lines}` : "0 lines"}\n`,
+    content: [
+      {
+        type: "text",
+        text: `Read file ${path}, ${lines ? `lines 1-${lines}` : "0 lines"}\n`,
+      },
+    ],
     output: { type: "text", offset: 1, content: text },
     metadata: { truncated: false },
   };
