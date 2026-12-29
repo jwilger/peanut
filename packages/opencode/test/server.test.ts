@@ -308,6 +308,29 @@ function createHarness(
         },
       },
       permission: {
+        assert: async ({
+          sessionID,
+          action,
+          resources,
+        }: {
+          sessionID: string;
+          action: string;
+          resources: string[];
+        }) => {
+          const rules = sessionMap.get(sessionID)?.permissions;
+          for (const name of resources) {
+            if (
+              Array.isArray(rules) &&
+              rules.some(
+                (rule: { action: string; resource: string; effect: string }) =>
+                  rule.action === action &&
+                  rule.resource === name &&
+                  rule.effect === "deny",
+              )
+            )
+              throw new Error(`Permission denied: ${name}`);
+          }
+        },
         hook: async (name: string, cb: (e: any) => Promise<void> | void) => {
           if (name === "evaluate") hooks.permission.push(cb);
           return { dispose: async () => {} };
@@ -474,6 +497,7 @@ function createHarness(
           "patch",
           "shell",
           "dispatch",
+          "workshop",
           "conclude",
           "switch_role",
           "finish",
@@ -577,6 +601,83 @@ test("/peanut report history delivers long output without admitting model input"
   );
   assert.deepEqual(harness.prompts, []);
   assert.deepEqual(harness.sessionMap.get("ses_a")!.messages, []);
+});
+
+test("local workshop tools belong only to the active facilitator session", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(join(harness.cwd, "lantern.yaml"), "slices: []\n");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  await start();
+  assert.equal("workshop" in (await harness.evalContext("ses_a")).tools, false);
+  const adopted = await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop rehearsal",
+  });
+  assert.match(adopted.content ?? "", /adopted facilitator/);
+  assert.equal("workshop" in (await harness.evalContext("ses_a")).tools, true);
+  assert.equal("workshop" in (await harness.evalContext("ses_b")).tools, false);
+  assert.match(
+    (
+      await harness.callTool("ses_a", "workshop", {
+        action: "check",
+        root: "lantern.yaml",
+      })
+    ).content ?? "",
+    /lantern\.yaml \(sketch\)/,
+  );
+  await assert.rejects(
+    harness.callTool("ses_b", "workshop", { action: "guide" }),
+    /active facilitator/,
+  );
+});
+
+test("workshop preserves OpenCode permissions and flags failed structural checks", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  writeFileSync(join(harness.cwd, "model.yaml"), "include: [part.yaml]\n");
+  // A denied path must not report whether it exists.
+  writeFileSync(join(harness.cwd, "broken.yaml"), "slices: [\n");
+  const configured = [
+    { action: "workshop", resource: "*", effect: "ask" },
+    { action: "read", resource: "part.yaml", effect: "deny" },
+  ];
+  harness.sessionMap.get("ses_a")!.permissions = configured;
+  await start();
+  await harness.evalContext("ses_a");
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  const permissions = harness.sessionMap.get("ses_a")?.permissions;
+  assert.ok(
+    Array.isArray(permissions) &&
+      permissions.some(
+        (rule: { action: string; effect: string }) =>
+          rule.action === "workshop" && rule.effect === "ask",
+      ),
+  );
+  await assert.rejects(
+    harness.callTool("ses_a", "workshop", {
+      action: "check",
+      root: "model.yaml",
+    }),
+    /Permission denied: part\.yaml/,
+  );
+  await assert.rejects(
+    harness.callTool("ses_a", "workshop", {
+      action: "check",
+      root: "broken.yaml",
+    }),
+    /broken\.yaml.*error/i,
+  );
 });
 
 test("OpenCode server plugin coordinates configured projects and isolates concurrent sessions", async (t) => {

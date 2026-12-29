@@ -126,6 +126,32 @@ function fixture(t: import("node:test").TestContext, execute?: typeof run) {
   };
 }
 
+test("facilitator can use local workshop tools without opening shell or approval", async (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.ctx.cwd, "lantern.yaml"), "slices: []\n");
+  const guide = () => f.call("workshop", { action: "guide" });
+  assert.equal(f.tools.includes("workshop"), false);
+  assert.match((await guide()).content[0].text, /active facilitator/);
+  await f.role.handler("facilitator", f.ctx);
+  assert.equal(f.tools.includes("workshop"), true);
+  assert.match((await guide()).content[0].text, /product discovery/i);
+  assert.match(
+    (await f.call("workshop", { action: "check", root: "lantern.yaml" }))
+      .content[0].text,
+    /lantern\.yaml \(sketch\)/,
+  );
+  assert.equal(
+    await f.events.get("tool_call")!(
+      { toolName: "workshop", input: { action: "guide" } },
+      f.ctx,
+    ),
+    undefined,
+  );
+  await f.role.handler("project-manager", f.ctx);
+  assert.equal(f.tools.includes("workshop"), false);
+  assert.match((await guide()).content[0].text, /active facilitator/);
+});
+
 test("interactive handoffs require the agreement, not bare assent or the worker report", async (t) => {
   const { ctx, role, briefs, events, call } = fixture(t);
   await role.handler("project-manager", ctx);
@@ -722,7 +748,15 @@ test("interactive roles preserve live session tools without activating excluded 
   const expectTools = (...expected: string[]) =>
     assert.deepEqual([...f.tools].sort(), expected.sort());
   await role.handler("facilitator", ctx);
-  expectTools("read", "bash", "compress", "calendar", "dispatch", "conclude");
+  expectTools(
+    "read",
+    "bash",
+    "compress",
+    "calendar",
+    "dispatch",
+    "conclude",
+    "workshop",
+  );
   const blocked = (toolName: string) =>
     f.events.get("tool_call")?.({ toolName });
   assert.equal((blocked("bash") as { block: boolean })?.block, true);
@@ -741,7 +775,7 @@ test("interactive roles preserve live session tools without activating excluded 
   expectTools("read", "compress", "lookup", "dispatch");
   f.tools = ["read", "bash"];
   await role.handler("facilitator", ctx);
-  expectTools("read", "bash", "conclude");
+  expectTools("read", "bash", "conclude", "workshop");
   f.tools = ["read"];
   await role.handler("off", ctx);
   expectTools("read");
@@ -864,7 +898,10 @@ test("the agent adopts and leaves a contract with one visible line each", async 
       .details.status,
     "done",
   );
-  assert.match((f.briefs[0] as { result: string }).result, /model and approve/);
+  assert.match(
+    (f.briefs[0] as { result: string }).result,
+    /Event Modeling workshop/,
+  );
 
   const left = await f.call("switch_role", {
     role: "coordinator",

@@ -123,6 +123,7 @@ const PI_MANAGED = new Set([
   "write",
   "bash",
   "dispatch",
+  "workshop",
 ]);
 
 const PI_READ_ONLY = new Set([
@@ -132,6 +133,7 @@ const PI_READ_ONLY = new Set([
   "ls",
   "conclude",
   "switch_role",
+  "workshop",
 ]);
 
 export const piToolMap: ToolMap = {
@@ -151,6 +153,7 @@ const OPENCODE_MAP: Record<string, string[]> = {
   write: ["write", "patch"],
   bash: ["shell"],
   dispatch: ["dispatch"],
+  workshop: ["workshop"],
 };
 
 const OPENCODE_MANAGED = new Set([
@@ -162,6 +165,7 @@ const OPENCODE_MANAGED = new Set([
   "patch",
   "shell",
   "dispatch",
+  "workshop",
   "subagent",
 ]);
 
@@ -171,6 +175,7 @@ const OPENCODE_READ_ONLY = new Set([
   "glob",
   "conclude",
   "switch_role",
+  "workshop",
 ]);
 
 export const opencodeToolMap: ToolMap = {

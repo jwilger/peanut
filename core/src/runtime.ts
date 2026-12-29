@@ -73,6 +73,8 @@ export function parseRole(
   if (!["verifier", "reviewer", "investigator"].includes(role.name))
     tools.push("edit", "write", "bash");
   if (role.mode === "interactive") tools.push("dispatch");
+  if (role.name === "facilitator" && role.mode === "interactive")
+    tools.push("workshop");
   if (role.tools.some((t) => !tools.includes(t)))
     throw new Error(`Disallowed tools: ${role.name}`);
   const topics = new Map(role.knowledge.map((name) => [name, topic(name)]));

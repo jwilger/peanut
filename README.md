@@ -193,8 +193,15 @@ the project requires it or when scope, risk or the result warrants another
 perspective. A mode switch isn't approval to proceed. See the
 [matched engineering trial](eval/engineering.md) for the evidence and limits.
 
-- The facilitator holds a conversation about the intended behaviour and event
-  model. Human approval is required, not inferred from schema validity.
+- The facilitator works through a concrete journey, sketches what actors see,
+  and develops examples with stakeholders in the evolving TEML model. In Pi
+  and OpenCode, its `workshop` tool loads an original `guide` or `example`,
+  `check`s a canonical `root` and its included files, `render`s it as an SVG in
+  a private local temp directory, or shows a source `diff` against an earlier
+  local `before` root and its parts. Use project-relative paths. It uses the
+  bundled TEML CLI without a shell, upload or viewer link. These diagnostics
+  don't establish information completeness, business correctness, consent or
+  authorization. A useful draft can be handed back without calling it ready.
 - The project-manager lets pi choose a proportionate approach to a direct
   request or approved slice. Ask, for example, to _deliver AddNote locally,
   without pushing_. `conclude` checks its result. After `/role <name>`, the
@@ -266,11 +273,12 @@ and non-ignored untracked files with an in-memory baseline. They detect, not
 prevent, edits. Ignored files and changes made and undone are not covered.
 
 Omit `model` and `slices` for unmodelled work. For modelled work select the
-current slices; the built-in checks validate the model with [pinned TEML](vendor/README.md)
+current slices; the built-in checks validate the model with [pinned TEML](core/vendor/README.md)
 and require literal `meta.Approved: true` on each selected root-file slice.
 The flag records a decision; it cannot prove who made it. Approval lookup does
 not follow split-file includes. The facilitator needs a model path and selected
-slices by conclusion. The CLI can also run directly: `node /path/to/peanut/vendor/teml.mjs check model.teml.yaml`.
+slices by conclusion. From a source checkout the CLI can also run directly:
+`node /path/to/peanut/core/vendor/teml.mjs check model.teml.yaml`.
 
 `context: false` disables pi context-file discovery for a child (including inherited
 files), not for the interactive session. Defaults to true. Sizes in `/peanut models`

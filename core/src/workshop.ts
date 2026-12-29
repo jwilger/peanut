@@ -1,0 +1,381 @@
+import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { createTwoFilesPatch } from "diff";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+import { parseDocument } from "yaml";
+
+export const workshopParameters = Type.Object(
+  {
+    action: Type.Union([
+      Type.Literal("guide"),
+      Type.Literal("example"),
+      Type.Literal("check"),
+      Type.Literal("render"),
+      Type.Literal("diff"),
+    ]),
+    root: Type.Optional(
+      Type.String({
+        description: "Canonical TEML root, relative to the project",
+      }),
+    ),
+    before: Type.Optional(
+      Type.String({
+        description: "Earlier local canonical root, for diff only",
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+
+export const workshopDescription =
+  "Facilitator only. Load original Event Modeling guidance or an example; check a canonical TEML root, render a local SVG, or compare two local roots including their parts. Never approves or implements.";
+
+const teml = fileURLToPath(new URL("../vendor/teml.mjs", import.meta.url));
+const exec = promisify(execFile);
+const limit = 2 * 1024 * 1024;
+const disclaimer =
+  "Structural diagnostics only; not proof of information completeness, scenario coverage, approval, or authorization to develop.";
+
+type Access = {
+  signal?: AbortSignal;
+  authorizeRead?: (projectPath: string) => Promise<void>;
+};
+class ReadDenied extends Error {}
+
+function local(path: string) {
+  if (
+    !path ||
+    path.length > 512 ||
+    isAbsolute(path) ||
+    // Paths are shown in diagnostics and diff headers; reject control characters.
+    // eslint-disable-next-line no-control-regex
+    /[\\:\x00-\x1f\x7f]/.test(path) ||
+    path.split("/").includes("..")
+  )
+    throw Error(
+      "Use a project-relative path without '..', a URL, or an absolute path.",
+    );
+  return path;
+}
+
+function mapping(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function model(text: string): Record<string, unknown> | undefined {
+  try {
+    const doc = parseDocument(text);
+    if (!doc.errors.length) return mapping(doc.toJS({ maxAliasCount: 100 }));
+  } catch {
+    // Leave document diagnostics to the pinned CLI.
+  }
+}
+
+async function readModel(
+  cwd: string,
+  path: string,
+  budget: number,
+  access: Access,
+) {
+  access.signal?.throwIfAborted();
+  const target = resolve(cwd, path);
+  const rel = relative(cwd, target);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+    throw Error(`Not a project model file: ${path}`);
+  try {
+    await access.authorizeRead?.(rel.split(sep).join("/"));
+  } catch (cause) {
+    throw new ReadDenied("Model read not permitted", { cause });
+  }
+  access.signal?.throwIfAborted();
+  if ((await realpath(target)) !== target)
+    throw Error(`Symlinked model paths are not supported: ${path}`);
+  const listed = await lstat(target, { bigint: true });
+  if (!listed.isFile()) throw Error(`Not a regular model file: ${path}`);
+  const file = await open(
+    target,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const opened = await file.stat({ bigint: true });
+    if (
+      !opened.isFile() ||
+      listed.ino !== opened.ino ||
+      listed.dev !== opened.dev ||
+      (await realpath(target)) !== target ||
+      (process.platform === "linux" &&
+        (await realpath(`/proc/self/fd/${file.fd}`)) !== target)
+    )
+      throw Error(`Model location changed while opening: ${path}`);
+    if (opened.size > BigInt(budget))
+      throw Error("Workshop model exceeds the 2 MiB total limit.");
+    const size = Number(opened.size);
+    const buffer = Buffer.alloc(size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await file.read(
+        buffer,
+        length,
+        buffer.length - length,
+      );
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length !== size) throw Error(`Model changed while reading: ${path}`);
+    return { text: buffer.toString("utf8", 0, length), length };
+  } finally {
+    await file.close();
+  }
+}
+
+async function capture(
+  cwd: string,
+  path: string,
+  access: Access,
+  strictIncludes = false,
+) {
+  const root = local(path);
+  const parent = dirname(root);
+  const main = await readModel(cwd, root, limit, access);
+  const files = new Map([[basename(root), main.text]]);
+  const parsed = model(main.text);
+  const includes = parsed?.include;
+  if (
+    strictIncludes &&
+    (!parsed ||
+      (Object.hasOwn(parsed, "include") &&
+        (!Array.isArray(includes) ||
+          includes.some((part) => typeof part !== "string"))))
+  )
+    throw Error(
+      `Comparison incomplete: cannot resolve the include list in ${root}.`,
+    );
+  let remaining = limit - main.length;
+  if (Array.isArray(includes)) {
+    if (includes.length > 128)
+      throw Error("Workshop supports up to 128 included files.");
+    for (const part of includes) {
+      if (typeof part !== "string") continue; // CLI reports the malformed include.
+      const file = local(part);
+      const name = join(file);
+      if (files.has(name)) continue;
+      const entry = await readModel(cwd, join(parent, file), remaining, access);
+      files.set(name, entry.text);
+      remaining -= entry.length;
+    }
+  }
+  return { root, files };
+}
+
+function missingScenarios(files: Iterable<string>) {
+  const missing: string[] = [];
+  for (const file of files) {
+    const slices = model(file)?.slices;
+    if (!Array.isArray(slices)) continue;
+    for (const slice of slices) {
+      if (typeof slice === "string") missing.push(slice);
+      for (const [name, body] of Object.entries(mapping(slice) ?? {})) {
+        const specs = mapping(body)?.specs;
+        if (!Array.isArray(specs) || !specs.length) missing.push(name);
+      }
+    }
+  }
+  return missing.length
+    ? `\nSlices without scenarios: ${missing.join(", ").slice(0, 1800)}`
+    : "";
+}
+
+function compare(
+  before: Awaited<ReturnType<typeof capture>>,
+  after: typeof before,
+) {
+  const roots = [basename(before.root), basename(after.root)];
+  const oldText = before.files.get(roots[0])!;
+  const newText = after.files.get(roots[1])!;
+  before.files.delete(roots[0]);
+  after.files.delete(roots[1]);
+  const paths = new Set([...before.files.keys(), ...after.files.keys()]);
+  const files = [
+    [before.root, after.root, oldText, newText],
+    ...[...paths].map((name) => [
+      before.files.has(name) ? name : "/dev/null",
+      after.files.has(name) ? name : "/dev/null",
+      before.files.get(name) ?? "",
+      after.files.get(name) ?? "",
+    ]),
+  ];
+  let result = "";
+  for (const [oldName, newName, oldBody, newBody] of files) {
+    if (
+      oldBody === newBody &&
+      oldName !== "/dev/null" &&
+      newName !== "/dev/null"
+    )
+      continue;
+    const patch = createTwoFilesPatch(
+      oldName,
+      newName,
+      oldBody,
+      newBody,
+      "",
+      "",
+      { timeout: 500 },
+    );
+    if (patch === undefined)
+      return `${result}\nComparison incomplete: diff took too long for ${newName}.`;
+    result += patch;
+    if (result.length > 9000)
+      return `${result.slice(0, 9000)}\nComparison truncated.`;
+  }
+  return (
+    result || "No source differences between these model roots and their parts."
+  );
+}
+
+async function cli(
+  action: "check" | "render",
+  model: Awaited<ReturnType<typeof capture>>,
+  signal?: AbortSignal,
+) {
+  // The CLI sees only the copied model bytes, never the project's other files.
+  const scratch = await mkdtemp(join(tmpdir(), "peanut-teml-source-"));
+  try {
+    const parent = join(scratch, dirname(model.root));
+    for (const [name, text] of model.files) {
+      const path = join(parent, name);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, text, { flag: "wx", mode: 0o600 });
+    }
+    const args = [teml, action, `./${model.root}`];
+    const options = {
+      cwd: scratch,
+      // In OpenCode the executable may be a compiled Bun host, not a CLI
+      // interpreter until Bun mode is requested. Keep the child environment
+      // independent of project and user runtime configuration.
+      env: {
+        HOME: scratch,
+        ...(process.versions.bun ? { BUN_BE_BUN: "1" } : {}),
+      },
+      signal,
+      maxBuffer: 4 * limit,
+      timeout: 10000,
+    };
+    if (action === "check") {
+      try {
+        const { stdout, stderr } = await exec(process.execPath, args, options);
+        return {
+          text:
+            `${stdout}${stderr}`.trim().slice(-6500) +
+            missingScenarios(model.files.values()) +
+            `\n${disclaimer}`,
+          isError: false,
+        };
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === 1 &&
+          "stdout" in error
+        )
+          return {
+            text: `${error.stdout}`.trim().slice(-6500) + `\n${disclaimer}`,
+            isError: true,
+          };
+        throw error;
+      }
+    }
+    const { stdout, stderr } = await exec(process.execPath, args, options);
+    if (!stdout.startsWith("<svg"))
+      throw Error("The pinned TEML renderer did not return an SVG.");
+    // Private local artifact only. Do not return markup or generate a share link.
+    const output = await mkdtemp(join(tmpdir(), "peanut-teml-board-"));
+    const path = join(output, "board.svg");
+    try {
+      await writeFile(path, stdout, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      await rm(output, { recursive: true, force: true });
+      throw error;
+    }
+    return {
+      text: `Local SVG: ${path}\n${stderr.trim().slice(-6500)}\n${disclaimer}`,
+      isError: false,
+    };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+export async function runWorkshop(
+  cwd: string,
+  input: unknown,
+  access: Access = {},
+) {
+  try {
+    access.signal?.throwIfAborted();
+    if (!Value.Check(workshopParameters, input))
+      throw Error("Invalid workshop arguments.");
+    const { action, root, before } = input;
+    if (action === "guide" || action === "example") {
+      if (root !== undefined || before !== undefined)
+        throw Error("This action takes no model paths.");
+      return {
+        text: await readFile(
+          new URL(`../knowledge/workshop/${action}.md`, import.meta.url),
+          "utf8",
+        ),
+        isError: false,
+      };
+    }
+    if (!root || (action === "diff" ? !before : before !== undefined))
+      throw Error(
+        action === "diff"
+          ? "Supply the earlier root in before and the current root in root."
+          : "Supply the canonical model in root, with no before argument.",
+      );
+    const project = await realpath(cwd);
+    const current = await capture(project, root, access, action === "diff");
+    if (action === "diff") {
+      if (!before) throw Error("Supply the earlier root in before.");
+      return {
+        text: compare(await capture(project, before, access, true), current),
+        isError: false,
+      };
+    }
+    return await cli(action, current, access.signal);
+  } catch (error) {
+    if (error instanceof ReadDenied) throw error.cause;
+    // Never include execFile's command line or a partial SVG in the result.
+    const message =
+      error instanceof Error
+        ? "cmd" in error
+          ? "The pinned TEML command failed or was interrupted."
+          : error.message
+        : "Workshop action failed.";
+    return { text: `Workshop: ${message}`, isError: true };
+  }
+}

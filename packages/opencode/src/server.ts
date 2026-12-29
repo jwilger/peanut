@@ -27,6 +27,11 @@ import {
 } from "peanut-core/coordinator";
 import { finishResult } from "peanut-core/finish";
 import {
+  runWorkshop,
+  workshopDescription,
+  workshopParameters,
+} from "peanut-core/workshop";
+import {
   opencodeToolMap,
   type CatalogModel,
   type SpawnChild,
@@ -688,6 +693,43 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
                   content: `${line}\n\n${buildContractPrompt(target, opencodeToolMap)}\n${requiresPrompt(target)}\n${leavingPrompt}`,
                 };
               });
+            },
+          });
+
+          editor.add({
+            name: "workshop",
+            description: workshopDescription,
+            input: { ...workshopParameters },
+            options: { codemode: false },
+            async execute(input, { sessionID, signal, agent, messageID, id }) {
+              await hydrateSetup(sessionID);
+              if (
+                children.has(sessionID) ||
+                setup.has(sessionID) ||
+                !isTrusted() ||
+                !getState(sessionID).active?.role.tools.includes("workshop")
+              )
+                throw new Error(
+                  "Workshop tools require an active facilitator in a trusted project, outside setup.",
+                );
+              const result = await runWorkshop(
+                await sessionCwd(sessionID),
+                input,
+                {
+                  signal,
+                  authorizeRead: (path) =>
+                    ctx.permission.assert({
+                      sessionID,
+                      agent,
+                      action: "read",
+                      resources: [path],
+                      save: [],
+                      source: { type: "tool", messageID, id },
+                    }),
+                },
+              );
+              if (result.isError) throw new Error(result.text);
+              return { content: result.text };
             },
           });
 
@@ -1482,6 +1524,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           if (guidance) {
             delete event.tools.switch_role;
             delete event.tools.conclude;
+            delete event.tools.workshop;
             event.system.push({ type: "text", text: guidance });
             return;
           }
@@ -1494,6 +1537,8 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           if (!auto) delete event.tools.switch_role;
 
           const state = getState(event.sessionID);
+          if (!state.active?.role.tools.includes("workshop"))
+            delete event.tools.workshop;
           if (!state.active) {
             delete event.tools.conclude;
             if (auto) event.system.push({ type: "text", text: coordination });
