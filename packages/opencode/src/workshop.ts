@@ -1,4 +1,4 @@
-import { Tool } from "@opencode/plugin/effect";
+import { Tool, type Plugin } from "@opencode/plugin/effect";
 import { Effect, Exit, type Cause } from "effect";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -17,9 +17,20 @@ const wholeText = Type.Object(
   { additionalProperties: false },
 );
 
+function toToolError(error: unknown) {
+  return new Tool.Error({
+    message: error instanceof Error ? error.message : String(error),
+    error,
+  });
+}
+
 export type WorkshopGuard = (sessionID: string) => Promise<void>;
 
-export function workshopTool(directory: string, guard: WorkshopGuard) {
+export function workshopTool(
+  directory: string,
+  guard: WorkshopGuard,
+  assertPermission: Plugin.Context["permission"]["assert"],
+) {
   return {
     name: "workshop",
     description: workshopDescription,
@@ -30,9 +41,24 @@ export function workshopTool(directory: string, guard: WorkshopGuard) {
         // Nested host calls need the invocation's Effect context, including the
         // working environment for this step. Plugin setup's context is not it.
         const runtime = yield* Effect.context<never>();
+        yield* Effect.tryPromise({
+          try: () => guard(context.sessionID),
+          catch: toToolError,
+        });
+        yield* assertPermission({
+          sessionID: context.sessionID,
+          agent: context.agent,
+          action: "workshop",
+          resources: ["*"],
+          save: ["*"],
+          source: {
+            type: "tool",
+            messageID: context.messageID,
+            id: context.id,
+          },
+        });
         const { result, nativeFailure } = yield* Effect.tryPromise({
           try: async (signal) => {
-            await guard(context.sessionID);
             let nativeFailure: Cause.Cause<Tool.Error> | undefined;
             const result = await runWorkshop(directory, input, {
               signal,
@@ -41,15 +67,16 @@ export function workshopTool(directory: string, guard: WorkshopGuard) {
                   throw Error(
                     "OpenCode did not provide a native model reader.",
                   );
+                const requested = `./${path}`;
                 const read = await Effect.runPromiseExitWith(runtime)(
-                  context.tool.call("read", { path: `./${path}` }),
+                  context.tool.call("read", { path: requested }),
                   { signal },
                 );
                 if (Exit.isFailure(read)) {
                   nativeFailure = read.cause;
                   throw Error(`Unable to read ${path}`);
                 }
-                const { output, metadata } = read.value;
+                const { output, metadata, content } = read.value;
                 if (
                   metadata?.truncated !== false ||
                   !Value.Check(wholeText, output)
@@ -57,16 +84,26 @@ export function workshopTool(directory: string, guard: WorkshopGuard) {
                   throw Error(
                     `Read incomplete for ${path}: supply a whole text file that fits one OpenCode read.`,
                   );
+                // OpenCode's reader can substitute a similarly named sibling.
+                // The read result names the opened path only in its display header.
+                const prefix = `Read file ${requested}, `;
+                const header =
+                  typeof content === "string" ? content.split("\n", 1)[0] : "";
+                if (
+                  !header.startsWith(prefix) ||
+                  !/^(?:0 lines|lines 1-[1-9]\d*)$/.test(
+                    header.slice(prefix.length),
+                  )
+                )
+                  throw Error(
+                    `Cannot confirm the exact filename for ${path} from OpenCode's read result.`,
+                  );
                 return output.content;
               },
             });
             return { result, nativeFailure };
           },
-          catch: (error) =>
-            new Tool.Error({
-              message: error instanceof Error ? error.message : String(error),
-              error,
-            }),
+          catch: toToolError,
         });
         // Preserve native causes, including permission-decline defects that
         // the host recognizes as stopping the turn, rather than squashing them.
