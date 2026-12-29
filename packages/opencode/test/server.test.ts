@@ -527,6 +527,58 @@ function createHarness(
   };
 }
 
+test("/peanut models delivers the role table without admitting model input", async (t) => {
+  const { harness, start } = createHarness(t);
+  await start();
+
+  const { message } = await harness.rpcCall("runPeanutCommand", {
+    sessionID: "ses_a",
+    args: "models",
+  });
+
+  assert.match(message, /^deliverer demo\/base /m);
+  assert.match(message, /^verifier demo\/base /m);
+  assert.deepEqual(harness.rpcEvents, [
+    { name: "notify", data: { sessionID: "ses_a", message, variant: "info" } },
+  ]);
+  assert.deepEqual(harness.prompts, []);
+  assert.deepEqual(harness.sessionMap.get("ses_a")!.messages, []);
+});
+
+test("/peanut report history delivers long output without admitting model input", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(
+    join(harness.agentDir, "peanut.jsonl"),
+    JSON.stringify({
+      role: "investigator",
+      model: "demo/strong",
+      thinking: "high",
+      attempts: 1,
+      escalations: 0,
+      tokens: 120,
+      cost: 0.01,
+      ms: 2000,
+      verified: true,
+    }),
+  );
+  await start();
+
+  await harness.runCommand("ses_a", "peanut", "report history");
+
+  assert.equal(harness.rpcEvents.length, 1);
+  const [event] = harness.rpcEvents;
+  assert.equal(event.name, "notify");
+  const data = event.data as { sessionID: string; message: string };
+  assert.equal(data.sessionID, "ses_a");
+  assert.match(data.message, /investigator demo\/strong high: 1\/1 verified/);
+  assert.match(
+    data.message,
+    /subscription quota limits may cut a run short\.$/,
+  );
+  assert.deepEqual(harness.prompts, []);
+  assert.deepEqual(harness.sessionMap.get("ses_a")!.messages, []);
+});
+
 test("OpenCode server plugin coordinates configured projects and isolates concurrent sessions", async (t) => {
   const { harness, start } = createHarness(t);
   await start();
@@ -869,6 +921,14 @@ test("OpenCode setup chat, RPC draft review/commit, and assignment accounting wo
   assert.match(reportText, /Coordinator: 290 tokens/);
   assert.match(reportText, /Compaction\/summaries: 120 tokens/);
   assert.match(reportText, /Total: 410 tokens/);
+  assert.deepEqual(harness.rpcEvents.at(-1), {
+    name: "notify",
+    data: { sessionID: "ses_a", message: reportText, variant: "info" },
+  });
+  assert.deepEqual(
+    harness.sessionMap.get("ses_a")!.messages.map((message) => message.id),
+    ["m1", "m2"],
+  );
 });
 
 test("setup and report start work on sessions that have run prior turns (time.busy timestamp) and pause during execution", async (t) => {

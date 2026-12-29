@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import { Plugin } from "@opencode/plugin/tui";
+import { Plugin, usePlugin } from "@opencode/plugin/tui";
+import type { PanelInput } from "@opencode/plugin/tui/context";
 import { createSignal, Show } from "solid-js";
 import type { Change } from "peanut-core/setup";
 import { runManualPersonal, runManualProject } from "./manual-ui.ts";
@@ -13,6 +14,29 @@ type SessionStatus = {
   setupActive: boolean;
 };
 
+function OutputPanel(props: { panel: PanelInput; message: string }) {
+  const context = usePlugin();
+  context.keymap.layer(() => ({
+    commands: [
+      { id: "peanut.output.close", bind: "escape", run: props.panel.close },
+    ],
+  }));
+
+  return (
+    <box flexDirection="column" width="100%" height="100%" paddingX={1}>
+      <text fg={context.theme.text.base}>
+        <b>Peanut</b>
+      </text>
+      <scrollbox flexGrow={1} minHeight={0} focused={props.panel.focused}>
+        <text fg={context.theme.text.base} wrapMode="word">
+          {props.message}
+        </text>
+      </scrollbox>
+      <text fg={context.theme.text.muted}>↑/↓ Scroll · Esc Close</text>
+    </box>
+  );
+}
+
 export default Plugin.define({
   id: "peanut.tui",
   setup(context) {
@@ -23,6 +47,10 @@ export default Plugin.define({
     const [activeReview, setActiveReview] = createSignal<
       ActiveReview | undefined
     >(undefined);
+    const [output, setOutput] = createSignal<{
+      sessionID: string;
+      message: string;
+    }>();
 
     const activeSessionID = () => {
       const route = context.ui.router.current();
@@ -94,12 +122,40 @@ export default Plugin.define({
         message: string;
         variant: "info" | "warning" | "error" | "success";
       };
+      if (
+        data.variant === "info" &&
+        data.message.length > 240 &&
+        data.sessionID === activeSessionID()
+      ) {
+        setOutput(data);
+        if (
+          context.ui.panel.open("peanut.output", { presentation: "fullscreen" })
+        )
+          return;
+        setOutput(undefined);
+      }
       context.ui.toast.show({
         title: "Peanut",
         message: data.message,
         variant: data.variant,
         sessionID: data.sessionID,
       });
+    });
+
+    const stopOutputSlot = context.ui.slot({
+      append: "session.panel",
+      render: (panel) => (
+        <Show
+          keyed
+          when={
+            panel.name === "peanut.output" &&
+            output()?.sessionID === panel.sessionID &&
+            output()
+          }
+        >
+          {(result) => <OutputPanel panel={panel} message={result.message} />}
+        </Show>
+      ),
     });
 
     const stopPanelSlot = context.ui.slot({
@@ -296,6 +352,7 @@ export default Plugin.define({
     return () => {
       stopState();
       stopNotify();
+      stopOutputSlot();
       stopPanelSlot();
       stopFooterSlot();
     };
