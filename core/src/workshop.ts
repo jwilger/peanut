@@ -159,7 +159,18 @@ async function reader(cwd: string, access: Access): Promise<ReadModel> {
   return (path, budget) => readModel(project, path, budget, access);
 }
 
-async function capture(path: string, read: ReadModel, strictIncludes = false) {
+function exactFileSpelling(path: string) {
+  // The caller named a directory, not the regular file resolve() would open.
+  if (path.endsWith("/") || path.endsWith("/."))
+    throw Error(`Expected a file path, not a directory: ${path}`);
+}
+
+async function capture(
+  path: string,
+  read: ReadModel,
+  strictIncludes = false,
+  exactPaths = false,
+) {
   const root = posix.normalize(local(path));
   const parent = posix.dirname(root);
   const main = await read(root, limit);
@@ -183,6 +194,7 @@ async function capture(path: string, read: ReadModel, strictIncludes = false) {
     for (const part of includes) {
       if (typeof part !== "string") continue; // CLI reports the malformed include.
       const file = local(part);
+      if (exactPaths) exactFileSpelling(file);
       const name = posix.normalize(file);
       if (files.has(name)) continue;
       const entry = await read(local(posix.join(parent, file)), remaining);
@@ -367,11 +379,16 @@ export async function runWorkshop(
           ? "Supply the earlier root in before and the current root in root."
           : "Supply the canonical model in root, with no before argument.",
       );
+    const exactPaths = access.canonicalDirectory;
+    if (exactPaths) {
+      exactFileSpelling(local(root));
+      if (before) exactFileSpelling(local(before));
+    }
     const read = await reader(cwd, access);
-    const current = await capture(root, read, action === "diff");
+    const current = await capture(root, read, action === "diff", exactPaths);
     if (action === "diff") {
       if (!before) throw Error("Supply the earlier root in before.");
-      return compare(await capture(before, read, true), current);
+      return compare(await capture(before, read, true, exactPaths), current);
     }
     return await cli(action, current, access.signal);
   } catch (error) {

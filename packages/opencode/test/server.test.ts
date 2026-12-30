@@ -864,6 +864,50 @@ test(
   },
 );
 
+test(
+  "OpenCode workshop does not read a file from a directory-only spelling",
+  localWorkshopFiles,
+  async (t) => {
+    const reads: string[] = [];
+    const { harness, start } = createHarness(t, {
+      onReadPermission: (path) =>
+        Effect.sync(() => {
+          reads.push(path);
+        }),
+    });
+    writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+    writeFileSync(
+      join(harness.agentDir, "peanut.json"),
+      JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+    );
+    writeFileSync(join(harness.cwd, "draft.yaml"), "slices: []\n");
+    await start();
+    await harness.callTool("ses_a", "switch_role", {
+      role: "facilitator",
+      reason: "Workshop",
+    });
+    for (const suffix of ["/", "/."]) {
+      const directoryPath = `draft.yaml${suffix}`;
+      writeFileSync(
+        join(harness.cwd, "included.yaml"),
+        `include: [${directoryPath}]\n`,
+      );
+      for (const [input, authorized] of [
+        [{ action: "check", root: directoryPath }, []],
+        [{ action: "diff", root: "draft.yaml", before: directoryPath }, []],
+        [{ action: "check", root: "included.yaml" }, ["included.yaml"]],
+      ] as const) {
+        reads.length = 0;
+        await assert.rejects(
+          harness.callTool("ses_a", "workshop", input),
+          /Expected a file path/,
+        );
+        assert.deepEqual(reads, authorized);
+      }
+    }
+  },
+);
+
 test("workshop refuses unverified environments without reading the server checkout", async (t) => {
   for (const scenario of [
     "workspace",
