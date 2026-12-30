@@ -865,6 +865,63 @@ test(
 );
 
 test(
+  "OpenCode workshop rejects non-text roots and parts without a false no-diff",
+  localWorkshopFiles,
+  async (t) => {
+    const { harness, start } = createHarness(t);
+    writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+    writeFileSync(
+      join(harness.agentDir, "peanut.json"),
+      JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+    );
+    await start();
+    await harness.callTool("ses_a", "switch_role", {
+      role: "facilitator",
+      reason: "Workshop",
+    });
+    const header =
+      "apiVersion: teml.org/v-beta-001\nmetadata: {name: Workshop}\n";
+    writeFileSync(
+      join(harness.cwd, "bad-root.yaml"),
+      `${header}slices: []\n#\0\n`,
+    );
+    await assert.rejects(
+      harness.callTool("ses_a", "workshop", {
+        action: "check",
+        root: "bad-root.yaml",
+      }),
+      /not UTF-8 text: bad-root\.yaml/,
+    );
+    for (const [edition, badByte] of [
+      ["old", 0x81],
+      ["new", 0x80],
+    ] as const) {
+      mkdirSync(join(harness.cwd, edition));
+      writeFileSync(
+        join(harness.cwd, edition, "model.yaml"),
+        `${header}include: [part.yaml]\n`,
+      );
+      writeFileSync(
+        join(harness.cwd, edition, "part.yaml"),
+        Buffer.concat([
+          Buffer.from("slices: []\n# "),
+          Buffer.of(badByte),
+          Buffer.from("\n"),
+        ]),
+      );
+    }
+    await assert.rejects(
+      harness.callTool("ses_a", "workshop", {
+        action: "diff",
+        root: "new/model.yaml",
+        before: "old/model.yaml",
+      }),
+      /not UTF-8 text: new\/part\.yaml/,
+    );
+  },
+);
+
+test(
   "OpenCode workshop does not read a file from a directory-only spelling",
   localWorkshopFiles,
   async (t) => {

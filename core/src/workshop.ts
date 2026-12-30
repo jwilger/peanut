@@ -147,6 +147,18 @@ async function openLegacyModel(target: string, path: string) {
   return { file, listed };
 }
 
+function decodeModelText(bytes: Uint8Array, path: string) {
+  try {
+    if (bytes.includes(0)) throw Error("NUL byte");
+    // Preserve the BOM, if present, so a source diff can distinguish it.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch {
+    throw Error(`Model is not UTF-8 text: ${path}`);
+  }
+}
+
 async function readModel(
   cwd: string,
   path: string,
@@ -197,7 +209,10 @@ async function readModel(
       length += bytesRead;
     }
     if (length !== size) throw Error(`Model changed while reading: ${path}`);
-    return { text: buffer.toString("utf8", 0, length), length };
+    const text = access.canonicalDirectory
+      ? decodeModelText(buffer.subarray(0, length), path)
+      : buffer.toString("utf8", 0, length);
+    return { text, length };
   } finally {
     await file.close();
   }
