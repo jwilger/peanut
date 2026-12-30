@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import {
+import fs, {
+  type FileHandle,
   lstat,
   mkdir,
   mkdtemp,
-  open,
   readFile,
   realpath,
   rm,
@@ -93,6 +93,60 @@ function model(text: string): Record<string, unknown> | undefined {
   }
 }
 
+const descriptorPath = (file: FileHandle) => `/proc/self/fd/${file.fd}`;
+
+async function openVerifiedModel(
+  target: string,
+  path: string,
+  signal?: AbortSignal,
+) {
+  if (process.platform !== "linux")
+    throw Error("This host cannot verify the local model path.");
+  // Linux O_PATH (not exported by Node): obtain a descriptor without opening
+  // a device, pipe, or other entry for I/O. O_NOFOLLOW pins a symlink itself
+  // rather than resolving it, so each component can be checked by descriptor.
+  const flags = (1 << 21) | constants.O_NOFOLLOW;
+  let entry = await fs.open("/", flags);
+  try {
+    const components = target.slice(1).split("/");
+    for (const [index, component] of components.entries()) {
+      signal?.throwIfAborted();
+      const previous = entry;
+      entry = await fs.open(`${descriptorPath(previous)}/${component}`, flags);
+      await previous.close();
+      const stat = await entry.stat();
+      if (stat.isSymbolicLink())
+        throw Error(`Symlinked model paths are not supported: ${path}`);
+      if (index < components.length - 1 ? !stat.isDirectory() : !stat.isFile())
+        throw Error(`Not a regular model file: ${path}`);
+    }
+    if ((await realpath(descriptorPath(entry))) !== target)
+      throw Error(`Model location changed while opening: ${path}`);
+    signal?.throwIfAborted();
+    // Reopen only the verified regular inode, never the caller's pathname.
+    return await fs.open(descriptorPath(entry), constants.O_RDONLY);
+  } catch (error) {
+    // Report the requested model name, not internal descriptor paths.
+    if (error instanceof Error && "code" in error)
+      throw Error(`${error.code}: Could not open model file: ${path}`);
+    throw error;
+  } finally {
+    await entry.close();
+  }
+}
+
+async function openLegacyModel(target: string, path: string) {
+  if ((await realpath(target)) !== target)
+    throw Error(`Symlinked model paths are not supported: ${path}`);
+  const listed = await lstat(target, { bigint: true });
+  if (!listed.isFile()) throw Error(`Not a regular model file: ${path}`);
+  const file = await fs.open(
+    target,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  return { file, listed };
+}
+
 async function readModel(
   cwd: string,
   path: string,
@@ -110,23 +164,22 @@ async function readModel(
     throw new ReadDenied("Model read not permitted", { cause });
   }
   access.signal?.throwIfAborted();
-  if ((await realpath(target)) !== target)
-    throw Error(`Symlinked model paths are not supported: ${path}`);
-  const listed = await lstat(target, { bigint: true });
-  if (!listed.isFile()) throw Error(`Not a regular model file: ${path}`);
-  const file = await open(
-    target,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+  const { file, listed } = access.canonicalDirectory
+    ? {
+        file: await openVerifiedModel(target, path, access.signal),
+        listed: undefined,
+      }
+    : await openLegacyModel(target, path);
   try {
     const opened = await file.stat({ bigint: true });
     if (
       !opened.isFile() ||
-      listed.ino !== opened.ino ||
-      listed.dev !== opened.dev ||
-      (await realpath(target)) !== target ||
+      (listed &&
+        (listed.ino !== opened.ino ||
+          listed.dev !== opened.dev ||
+          (await realpath(target)) !== target)) ||
       (process.platform === "linux" &&
-        (await realpath(`/proc/self/fd/${file.fd}`)) !== target)
+        (await realpath(descriptorPath(file))) !== target)
     )
       throw Error(`Model location changed while opening: ${path}`);
     if (opened.size > BigInt(budget))

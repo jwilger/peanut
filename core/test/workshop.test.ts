@@ -9,6 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runWorkshop } from "../src/workshop.ts";
@@ -165,6 +166,52 @@ test("a model file moved outside the project during read authorization is refuse
   assert.equal(result.isError, true, result.text);
   assert.doesNotMatch(result.text, /outside sentinel/);
 });
+
+test(
+  "verified reads pin directory components before opening a model for data",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const { cwd, put } = project(t);
+    put("parts/repairs.yaml", part);
+    const target = join(cwd, "parts/repairs.yaml");
+    const opened: string[] = [];
+    const nativeOpen = fs.open;
+    let moved = false;
+    t.mock.method(
+      fs,
+      "open",
+      async (...args: Parameters<typeof nativeOpen>) => {
+        const [path] = args;
+        assert.equal(typeof path, "string");
+        if (typeof path !== "string") throw Error("expected a path");
+        opened.push(path);
+        if (
+          !moved &&
+          (path === target ||
+            /^\/proc\/self\/fd\/\d+\/repairs\.yaml$/.test(path))
+        ) {
+          moved = true;
+          renameSync(join(cwd, "parts"), join(cwd, "renamed"));
+          symlinkSync("renamed", join(cwd, "parts"), "dir");
+        }
+        return nativeOpen(...args);
+      },
+    );
+    const result = await runWorkshop(
+      cwd,
+      { action: "check", root: "parts/repairs.yaml" },
+      { canonicalDirectory: true },
+    );
+    assert.equal(moved, true);
+    assert.equal(result.isError, true, result.text);
+    assert.match(result.text, /Model location changed while opening/);
+    assert.equal(opened[0], "/");
+    assert.ok(
+      opened.slice(1).every((path) => /^\/proc\/self\/fd\/\d+\//.test(path)),
+      opened.join("\n"),
+    );
+  },
+);
 
 test("diff reports an incomplete comparison when it cannot resolve a root's include list", async (t) => {
   const { cwd, put } = project(t);
