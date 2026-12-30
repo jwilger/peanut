@@ -105,7 +105,10 @@ function createHarness(
     sharedDirs?: { cwd: string; agentDir: string };
     workspaceID?: string;
     onWorkshopPermission?: () => Effect.Effect<void>;
-    onReadPermission?: (path: string) => Effect.Effect<void>;
+    onReadPermission?: (
+      path: string,
+      save: readonly string[] | undefined,
+    ) => Effect.Effect<void>;
     hostVersion?: string;
   } = {},
 ) {
@@ -589,7 +592,9 @@ function createHarness(
           });
           return onReadPermission
             ? check.pipe(
-                Effect.andThen(() => onReadPermission(request.resources[0]!)),
+                Effect.andThen(() =>
+                  onReadPermission(request.resources[0]!, request.save),
+                ),
               )
             : check;
         }
@@ -861,6 +866,41 @@ test(
       }),
       /ENOENT.*alternate\/parts\/work\u00a0proof\.yaml/,
     );
+  },
+);
+
+test(
+  "OpenCode workshop requests the native local read saved-approval rule",
+  localWorkshopFiles,
+  async (t) => {
+    const reads: Array<{ path: string; save: readonly string[] | undefined }> =
+      [];
+    const { harness, start } = createHarness(t, {
+      onReadPermission: (path, save) =>
+        Effect.sync(() => {
+          reads.push({ path, save });
+        }),
+    });
+    writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+    writeFileSync(
+      join(harness.agentDir, "peanut.json"),
+      JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+    );
+    writeFileSync(join(harness.cwd, "model.yaml"), "include: [part.yaml]\n");
+    writeFileSync(join(harness.cwd, "part.yaml"), "slices: []\n");
+    await start();
+    await harness.callTool("ses_a", "switch_role", {
+      role: "facilitator",
+      reason: "Workshop",
+    });
+    await harness.callTool("ses_a", "workshop", {
+      action: "check",
+      root: "model.yaml",
+    });
+    assert.deepEqual(reads, [
+      { path: "model.yaml", save: ["*"] },
+      { path: "part.yaml", save: ["*"] },
+    ]);
   },
 );
 

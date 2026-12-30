@@ -110,7 +110,8 @@ export function workshopTool(
                     ...permissionSource,
                     action: "read",
                     resources: [path],
-                    save: [],
+                    // Match OpenCode 2.6.7's native local read prompt and saved rule.
+                    save: ["*"],
                   }),
                   { signal },
                 );
