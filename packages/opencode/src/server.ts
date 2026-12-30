@@ -1676,11 +1676,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           }),
         ).effect(ctx);
         if (!guard) throw Error("Workshop registration is missing.");
-        const tool = workshopTool(
-          ctx.location.directory,
-          guard,
-          ctx.permission.assert,
-        );
+        const tool = workshopTool(ctx, guard, ctx.permission.assert);
         yield* ctx.tool.transform((editor) => editor.add(tool));
       }),
   });

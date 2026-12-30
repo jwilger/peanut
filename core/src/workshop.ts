@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import {
+import fs, {
+  type FileHandle,
   lstat,
   mkdir,
   mkdtemp,
-  open,
   readFile,
   realpath,
   rm,
@@ -54,7 +54,7 @@ const disclaimer =
 type Access = {
   signal?: AbortSignal;
   authorizeRead?: (projectPath: string) => Promise<void>;
-  readText?: (projectPath: string) => Promise<string>;
+  canonicalDirectory?: boolean;
 };
 type ReadModel = (
   path: string,
@@ -93,6 +93,72 @@ function model(text: string): Record<string, unknown> | undefined {
   }
 }
 
+const descriptorPath = (file: FileHandle) => `/proc/self/fd/${file.fd}`;
+
+async function openVerifiedModel(
+  target: string,
+  path: string,
+  signal?: AbortSignal,
+) {
+  if (process.platform !== "linux")
+    throw Error("This host cannot verify the local model path.");
+  // Linux O_PATH (not exported by Node): obtain a descriptor without opening
+  // a device, pipe, or other entry for I/O. O_NOFOLLOW pins a symlink itself
+  // rather than resolving it, so each component can be checked by descriptor.
+  const flags = (1 << 21) | constants.O_NOFOLLOW;
+  let entry = await fs.open("/", flags);
+  try {
+    const components = target.slice(1).split("/");
+    for (const [index, component] of components.entries()) {
+      signal?.throwIfAborted();
+      const previous = entry;
+      entry = await fs.open(`${descriptorPath(previous)}/${component}`, flags);
+      await previous.close();
+      const stat = await entry.stat();
+      if (stat.isSymbolicLink())
+        throw Error(`Symlinked model paths are not supported: ${path}`);
+      if (index < components.length - 1 ? !stat.isDirectory() : !stat.isFile())
+        throw Error(`Not a regular model file: ${path}`);
+    }
+    if ((await realpath(descriptorPath(entry))) !== target)
+      throw Error(`Model location changed while opening: ${path}`);
+    signal?.throwIfAborted();
+    // Reopen only the verified regular inode, never the caller's pathname.
+    return await fs.open(descriptorPath(entry), constants.O_RDONLY);
+  } catch (error) {
+    // Report the requested model name, not internal descriptor paths.
+    if (error instanceof Error && "code" in error)
+      throw Error(`${error.code}: Could not open model file: ${path}`);
+    throw error;
+  } finally {
+    await entry.close();
+  }
+}
+
+async function openLegacyModel(target: string, path: string) {
+  if ((await realpath(target)) !== target)
+    throw Error(`Symlinked model paths are not supported: ${path}`);
+  const listed = await lstat(target, { bigint: true });
+  if (!listed.isFile()) throw Error(`Not a regular model file: ${path}`);
+  const file = await fs.open(
+    target,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  return { file, listed };
+}
+
+function decodeModelText(bytes: Uint8Array, path: string) {
+  try {
+    if (bytes.includes(0)) throw Error("NUL byte");
+    // Preserve the BOM, if present, so a source diff can distinguish it.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch {
+    throw Error(`Model is not UTF-8 text: ${path}`);
+  }
+}
+
 async function readModel(
   cwd: string,
   path: string,
@@ -110,23 +176,22 @@ async function readModel(
     throw new ReadDenied("Model read not permitted", { cause });
   }
   access.signal?.throwIfAborted();
-  if ((await realpath(target)) !== target)
-    throw Error(`Symlinked model paths are not supported: ${path}`);
-  const listed = await lstat(target, { bigint: true });
-  if (!listed.isFile()) throw Error(`Not a regular model file: ${path}`);
-  const file = await open(
-    target,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+  const { file, listed } = access.canonicalDirectory
+    ? {
+        file: await openVerifiedModel(target, path, access.signal),
+        listed: undefined,
+      }
+    : await openLegacyModel(target, path);
   try {
     const opened = await file.stat({ bigint: true });
     if (
       !opened.isFile() ||
-      listed.ino !== opened.ino ||
-      listed.dev !== opened.dev ||
-      (await realpath(target)) !== target ||
+      (listed &&
+        (listed.ino !== opened.ino ||
+          listed.dev !== opened.dev ||
+          (await realpath(target)) !== target)) ||
       (process.platform === "linux" &&
-        (await realpath(`/proc/self/fd/${file.fd}`)) !== target)
+        (await realpath(descriptorPath(file))) !== target)
     )
       throw Error(`Model location changed while opening: ${path}`);
     if (opened.size > BigInt(budget))
@@ -144,30 +209,36 @@ async function readModel(
       length += bytesRead;
     }
     if (length !== size) throw Error(`Model changed while reading: ${path}`);
-    return { text: buffer.toString("utf8", 0, length), length };
+    const text = access.canonicalDirectory
+      ? decodeModelText(buffer.subarray(0, length), path)
+      : buffer.toString("utf8", 0, length);
+    return { text, length };
   } finally {
     await file.close();
   }
 }
 
 async function reader(cwd: string, access: Access): Promise<ReadModel> {
-  const { readText, signal } = access;
-  if (!readText) {
-    const project = await realpath(cwd);
-    return (path, budget) => readModel(project, path, budget, access);
-  }
-  return async (path, budget) => {
-    signal?.throwIfAborted();
-    const text = await readText(path);
-    signal?.throwIfAborted();
-    const length = Buffer.byteLength(text);
-    if (length > budget)
-      throw Error("Workshop model exceeds the 2 MiB total limit.");
-    return { text, length };
-  };
+  // A host that authorizes names in a particular directory must not resolve
+  // an alias for that directory before readModel verifies the requested path.
+  const project = access.canonicalDirectory
+    ? resolve(cwd)
+    : await realpath(cwd);
+  return (path, budget) => readModel(project, path, budget, access);
 }
 
-async function capture(path: string, read: ReadModel, strictIncludes = false) {
+function exactFileSpelling(path: string) {
+  // The caller named a directory, not the regular file resolve() would open.
+  if (path.endsWith("/") || path.endsWith("/."))
+    throw Error(`Expected a file path, not a directory: ${path}`);
+}
+
+async function capture(
+  path: string,
+  read: ReadModel,
+  strictIncludes = false,
+  exactPaths = false,
+) {
   const root = posix.normalize(local(path));
   const parent = posix.dirname(root);
   const main = await read(root, limit);
@@ -191,6 +262,7 @@ async function capture(path: string, read: ReadModel, strictIncludes = false) {
     for (const part of includes) {
       if (typeof part !== "string") continue; // CLI reports the malformed include.
       const file = local(part);
+      if (exactPaths) exactFileSpelling(file);
       const name = posix.normalize(file);
       if (files.has(name)) continue;
       const entry = await read(local(posix.join(parent, file)), remaining);
@@ -375,11 +447,16 @@ export async function runWorkshop(
           ? "Supply the earlier root in before and the current root in root."
           : "Supply the canonical model in root, with no before argument.",
       );
+    const exactPaths = access.canonicalDirectory;
+    if (exactPaths) {
+      exactFileSpelling(local(root));
+      if (before) exactFileSpelling(local(before));
+    }
     const read = await reader(cwd, access);
-    const current = await capture(root, read, action === "diff");
+    const current = await capture(root, read, action === "diff", exactPaths);
     if (action === "diff") {
       if (!before) throw Error("Supply the earlier root in before.");
-      return compare(await capture(before, read, true), current);
+      return compare(await capture(before, read, true, exactPaths), current);
     }
     return await cli(action, current, access.signal);
   } catch (error) {

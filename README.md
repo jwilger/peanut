@@ -199,11 +199,12 @@ perspective. A mode switch isn't approval to proceed. See the
   `check`s a canonical `root` and its included files, `render`s it as an SVG in
   a private local temp directory, or shows a source `diff` against an earlier
   `before` root and its parts. Use relative paths. Pi reads from the
-  project; OpenCode reads from the session’s active working directory through
-  its native `read` tool and permissions. Each OpenCode model file must fit in
-  one complete text read (up to 50 KiB and 2,000 lines). The bundled TEML CLI
-  runs on the host without a shell or an external viewer. The SVG stays on
-  disk (on the server for OpenCode, even when the source is in a workspace).
+  project. In OpenCode, model-file actions require a verified local working
+  directory (currently OpenCode 2.6.7 on Linux). Peanut asks OpenCode for read
+  permission on each file, opens only the exact requested regular file and
+  refuses symlinked paths. Remote workspaces and unverified hosts can still
+  use `guide` and `example`. The bundled TEML CLI runs on the host without a
+  shell or an external viewer; the SVG stays on that host's disk.
   Source diffs and diagnostics enter the session's model context and
   can reach the configured model provider. Before reading or comparing a
   private model, use a model route approved for that data. Project trust and
