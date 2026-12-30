@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.3.0](https://github.com/jwilger/peanut/compare/v1.2.5...v1.3.0) (2026-12-30)
+
+
+### Features
+
+* facilitate concrete Event Modeling workshops ([d565122](https://github.com/jwilger/peanut/commit/d5651220c4635ef28a3c507b6f33267de4987974))
+* facilitate concrete Event Modeling workshops ([#20](https://github.com/jwilger/peanut/issues/20)) ([22b93f4](https://github.com/jwilger/peanut/commit/22b93f497d525744320270f7f8c395ba8b0c093b))
+
+
+### Bug Fixes
+
+* **facilitator:** model automation and trace scenario sources ([#23](https://github.com/jwilger/peanut/issues/23)) ([1516a54](https://github.com/jwilger/peanut/commit/1516a54e28e33705fe64f236015d883aa8d92851))
+* keep workshop file operations in the local OpenCode environment ([4fd501f](https://github.com/jwilger/peanut/commit/4fd501f03c63471b99b0cda208847780338d8f03))
+* **opencode:** preserve declined workshop reads ([3e5e04c](https://github.com/jwilger/peanut/commit/3e5e04c93adc2d06d6e5b8998a048650a9f92f0a))
+* **opencode:** read workshop models in the active environment ([70ddb04](https://github.com/jwilger/peanut/commit/70ddb04358c89cca7d88280ac874c9bc13a2d089))
+* **opencode:** require exact workshop sources and native consent ([e1a3eb7](https://github.com/jwilger/peanut/commit/e1a3eb7bc1982eead3d19bb91420154c3cbec842))
+* **opencode:** verify local workshop model reads ([d10080f](https://github.com/jwilger/peanut/commit/d10080f20635ca85d8a39f86899c9f5a803ebb40))
+* **opencode:** verify the normalized native read result ([1a5a7e1](https://github.com/jwilger/peanut/commit/1a5a7e13553c8f1c3d698d91ee9077fd5fae5cb6))
+
 ## [1.2.5](https://github.com/jwilger/peanut/compare/v1.2.4...v1.2.5) (2026-12-29)
 
 
