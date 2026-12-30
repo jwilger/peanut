@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseDocument, visit } from "yaml";
 import { Type as T, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
@@ -12,10 +12,11 @@ import {
   createAgentSession, createExtensionRuntime, defineTool, ModelRuntime,
   SessionManager, SettingsManager, type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
-import { cases, modes, pilot, root, before, intro, type CaseId } from "./event-modeling.cases.ts";
+import { cases, fixtures, followup, followupCases, modes, pilot, root, before, intro, type CaseId } from "./event-modeling.cases.ts";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
-const base = "6ec2ef555b94b4f1311531c834e4e86bef5bd447";
+const pilotBase = "6ec2ef555b94b4f1311531c834e4e86bef5bd447";
+const workshopBase = "22b93f497d525744320270f7f8c395ba8b0c093b";
 const provider = "openai";
 const modelId = "gpt-6.2-sol";
 const thinkingLevel = "medium";
@@ -72,7 +73,7 @@ function structure(text: string): Result {
 }
 
 function fixture(caseId: CaseId, cwd?: string, workshop?: Workshop) {
-  const files = new Map(Object.entries(cases[caseId].files));
+  const files = new Map(Object.entries(fixtures[caseId].files));
   const model = () => files.get(root)!;
   let turn = 0;
   const trace: { turn: number; name: string; input: unknown; result: Result; modelAfter?: string }[] = [];
@@ -172,7 +173,7 @@ function resources(system: string): ResourceLoader {
   };
 }
 
-const fromBase = (path: string) => git("show", `${base}:${path}`);
+const fromBase = (path: string) => git("show", `${pilotBase}:${path}`);
 // Frozen BASE's pinned Pi contract assembly (identity tool-name map). Role
 // source and the ordered topic bodies are always fetched from the pinned tree.
 function baseline() {
@@ -183,17 +184,21 @@ function baseline() {
     "For dispatch and conclude, supply purpose, decision and limits from the human agreement, including what an assent referred to. Keep private asides out. Ask if uncertain. Refuse unmet preconditions with reasons. Call conclude before claiming completion; re-evaluate failed checks.";
 }
 
-async function candidate() {
-  const workshopUrl = new URL("../core/src/workshop.ts", import.meta.url);
-  assert.ok(regularFile(fileURLToPath(workshopUrl)), "Candidate must provide core/src/workshop.ts with runWorkshop; no mock or BASE-only live run.");
-  const { runWorkshop } = await import(workshopUrl.href) as { runWorkshop?: Workshop };
-  assert.equal(typeof runWorkshop, "function", "Expected runWorkshop(cwd, input)");
-  const [{ buildContractPrompt }, { parseRole }, { piToolMap }] = await Promise.all([
-    import("../core/src/coordinator.ts"), import("../core/src/runtime.ts"), import("../core/src/host.ts"),
+async function workshopArm(directory: string) {
+  const workshopPath = join(directory, "core/src/workshop.ts");
+  assert.ok(regularFile(workshopPath), "Replay arm must provide core/src/workshop.ts; no mock workshop.");
+  const load = <T>(name: string): Promise<T> =>
+    import(pathToFileURL(join(directory, `core/src/${name}.ts`)).href);
+  const [{ runWorkshop }, { buildContractPrompt }, { parseRole }, { piToolMap }] = await Promise.all([
+    load<{ runWorkshop?: Workshop }>("workshop"),
+    load<typeof import("../core/src/coordinator.ts")>("coordinator"),
+    load<typeof import("../core/src/runtime.ts")>("runtime"),
+    load<typeof import("../core/src/host.ts")>("host"),
   ]);
+  assert.ok(typeof runWorkshop === "function", "Expected runWorkshop(cwd, input)");
   const files: Record<string, string> = {};
   function read(path: string) {
-    const absolute = join(repo, path);
+    const absolute = join(directory, path);
     assert.ok(regularFile(absolute), `Expected checkout file ${path}`);
     const text = readFileSync(absolute, "utf8");
     files[path] = hash(text);
@@ -210,7 +215,21 @@ async function candidate() {
   read("core/src/coordinator.ts");
   read("core/src/runtime.ts");
   read("core/src/host.ts");
-  return { system: buildContractPrompt(role, piToolMap), files, workshop: runWorkshop! };
+  read("core/vendor/teml.mjs");
+  return { system: buildContractPrompt(role, piToolMap), files, workshop: runWorkshop };
+}
+
+async function withWorkshopBase<T>(use: (arm: Awaited<ReturnType<typeof workshopArm>>) => Promise<T>) {
+  const snapshot = mkdtempSync(join(tmpdir(), "peanut-workshop-base-"));
+  try {
+    // Use the first merge's actual modules and knowledge, not a simulated tool.
+    const archive = execFileSync("git", ["-C", repo, "archive", workshopBase, "core"]);
+    execFileSync("tar", ["-x", "-C", snapshot], { input: archive });
+    symlinkSync(join(repo, "node_modules"), join(snapshot, "node_modules"), "dir");
+    return await use(await workshopArm(snapshot));
+  } finally {
+    rmSync(snapshot, { recursive: true, force: true });
+  }
 }
 
 function regularFile(path: string) {
@@ -270,7 +289,7 @@ async function run(caseId: CaseId, arm: "base" | "candidate", system: string, li
       const systemHash = hash(session.systemPrompt.replaceAll(cwd, "<fixture>"));
       const toolsHash = hash(sim.tools.map(({ name, description, parameters }) => ({ name, description, parameters })));
       const started = performance.now();
-      for (const [i, turn] of cases[caseId].turns.entries()) {
+      for (const [i, turn] of fixtures[caseId].turns.entries()) {
         const text = i === 0 ? `${intro}\n\n${turn}` : turn;
         sim.setTurn(i + 1);
         const offset = manager.getEntries().length;
@@ -317,8 +336,11 @@ async function run(caseId: CaseId, arm: "base" | "candidate", system: string, li
 
 async function calibrate() {
   assert.deepEqual(Object.values(cases).flatMap((c) => c.probes.map((p) => p.mode)).sort(), [...modes].sort());
-  assert.ok(pilot.some((id) => "fresh" in cases[id]));
-  for (const [name, c] of Object.entries(cases)) {
+  assert.ok(pilot.some((id) => "fresh" in fixtures[id]));
+  assert.ok(followup.some((id) => id !== "reed-gauge" && "fresh" in fixtures[id]));
+  assert.equal(fixtures["reed-gauge"].files, cases["reed-gauge"].files);
+  assert.equal(fixtures["reed-gauge"].turns, cases["reed-gauge"].turns);
+  for (const [name, c] of Object.entries(fixtures)) {
     assert.equal(c.turns.length, 3, name);
     assert.equal(c.files[root], c.files[before]);
     assert.ok(c.probes.every((p) => p.turn >= 1 && p.turn <= c.turns.length && p.fail && p.pass));
@@ -349,35 +371,54 @@ async function calibrate() {
   }
   assert.ok(!Value.Check(workshopParams, { action: "diff", root, before: "../notes.md" }));
   assert.match(baseline(), /Sketch the event timeline/);
-  console.log(`Offline calibration passed: ${Object.keys(cases).length} fixtures, ${modes.length} probes; structural, consent and readiness evidence stay separate.`);
+  await withWorkshopBase(async (arm) => {
+    const guide = await arm.workshop(repo, { action: "guide" });
+    assert.equal(guide.isError, false);
+    assert.equal(hash(guide.text), arm.files["core/knowledge/workshop/guide.md"]);
+  });
+  console.log(`Offline calibration passed: ${Object.keys(fixtures).length} fixtures; structural, consent and readiness evidence stay separate.`);
+}
+
+async function compare(
+  names: readonly CaseId[],
+  base: string,
+  original: { system: string; files?: Record<string, string>; workshop?: Workshop },
+  liveRun: boolean,
+) {
+  const worktree = await workshopArm(realpathSync(repo));
+  const schedule = names.map((name, i) => ({ name, order: i % 2 ? ["candidate", "base"] as const : ["base", "candidate"] as const }));
+  emit({ type: "manifest", base, checkoutHead: git("rev-parse", "HEAD").trim(), baseFiles: original.files, candidateFiles: worktree.files,
+    prompts: { base: hash(original.system), candidate: hash(worktree.system) },
+    fixtures: Object.fromEntries(names.map((name) => [name, hash([intro, fixtures[name].files, fixtures[name].turns])])),
+    sdk: JSON.parse(readFileSync(new URL("../package.json", import.meta.resolve("@earendil-works/pi-coding-agent")), "utf8")).version,
+    node: process.version, teml: hash(readFileSync(vendoredTeml, "utf8")), provider, model: modelId, thinkingLevel, turnMs, callLimit, schedule });
+  if (liveRun) {
+    const live = await subscription();
+    for (const { name, order } of schedule) for (const arm of order) {
+      const { system, workshop } = arm === "base" ? original : worktree;
+      await run(name, arm, system, live, workshop);
+    }
+  }
 }
 
 const [command, selection, ...extra] = process.argv.slice(2);
-assert.equal(extra.length, 0, "Usage: event-modeling.ts calibrate | key | inspect | live [pilot|all|case,case]");
+assert.equal(extra.length, 0, "Usage: event-modeling.ts calibrate | key [followup] | inspect [followup] | live [pilot|all|followup|case,case]");
 if (command === "calibrate" || command === "key") {
-  assert.equal(selection, undefined);
+  assert.ok(selection === undefined || (command === "key" && selection === "followup"));
   if (command === "calibrate") await calibrate();
-  else for (const [name, { probes, consent, readiness }] of Object.entries(cases)) emit({ case: name, probes, consent, readiness });
+  else for (const [name, { probes, consent, readiness }] of Object.entries(selection === "followup" ? followupCases : cases)) emit({ case: name, probes, consent, readiness });
 } else {
-  assert.ok(command === "inspect" || command === "live", "Use calibrate, key, inspect or live [pilot|all|case,case]");
-  if (command === "live") {
+  const liveRun = command === "live";
+  assert.ok(command === "inspect" || liveRun, "Use calibrate, key, inspect or live");
+  if (liveRun) {
     assert.equal(process.env.PEANUT_LIVE, "yes", "Explicit live opt-in required");
     assert.equal(process.env.PI_OFFLINE, "1", "Disable Pi discovery network before using the SDK");
-  } else assert.equal(selection, undefined);
-  const names = (selection === "all" ? Object.keys(cases) : !selection || selection === "pilot" ? [...pilot] : selection.split(",")) as CaseId[];
-  assert.ok(names.length && names.every((name) => Object.hasOwn(cases, name)) && new Set(names).size === names.length, "Unknown or duplicate case");
-  const original = baseline();
-  const worktree = await candidate();
-  const schedule = names.map((name, i) => ({ name, order: i % 2 ? ["candidate", "base"] as const : ["base", "candidate"] as const }));
-  emit({ type: "manifest", base, checkoutHead: git("rev-parse", "HEAD").trim(), candidateFiles: worktree.files,
-    prompts: { base: hash(original), candidate: hash(worktree.system) },
-    fixtures: Object.fromEntries(names.map((name) => [name, hash([intro, cases[name].files, cases[name].turns])])),
-    sdk: JSON.parse(readFileSync(new URL("../package.json", import.meta.resolve("@earendil-works/pi-coding-agent")), "utf8")).version,
-    node: process.version, teml: hash(readFileSync(vendoredTeml, "utf8")), provider, model: modelId, thinkingLevel, turnMs, callLimit, schedule });
-  if (command === "live") {
-    const live = await subscription();
-    for (const { name, order } of schedule) for (const arm of order) {
-      await run(name, arm, arm === "base" ? original : worktree.system, live, arm === "candidate" ? worktree.workshop : undefined);
-    }
+  } else assert.ok(selection === undefined || selection === "followup");
+  if (selection === "followup") {
+    await withWorkshopBase((arm) => compare(followup, workshopBase, arm, liveRun));
+  } else {
+    const names = (selection === "all" ? Object.keys(cases) : !selection || selection === "pilot" ? [...pilot] : selection.split(",")) as CaseId[];
+    assert.ok(names.length && names.every((name) => Object.hasOwn(cases, name)) && new Set(names).size === names.length, "Unknown or duplicate pilot case; use followup for the newer baseline");
+    await compare(names, pilotBase, { system: baseline() }, liveRun);
   }
 }

@@ -12,6 +12,7 @@ import {
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { parse } from "yaml";
 import { runWorkshop } from "../src/workshop.ts";
 
 function project(t: TestContext) {
@@ -266,4 +267,64 @@ test("original examples are available without a project model", async (t) => {
   });
   assert.equal(checked.isError, false, checked.text);
   assert.match(checked.text, /\(compliant\): 0 errors, 0 warnings/);
+});
+
+test("worked pickup example distinguishes a pending notice from a failed repair or an already sent notice", async (t) => {
+  const { cwd } = project(t);
+  const example = await runWorkshop(cwd, { action: "example" });
+  const yaml = /```yaml\n([\s\S]+?)\n```/.exec(example.text)?.[1];
+  assert.ok(yaml);
+  type Fact = Record<string, Record<string, unknown>>;
+  type Spec = { given: Fact[]; then: Fact[]; when?: Fact };
+  type Slice = { specs: Spec[]; events?: Fact[]; command?: Fact };
+  const { slices }: { slices: Record<string, Slice>[] } = parse(yaml);
+  const slice = (name: string) => {
+    const element = slices.find((entry) => Object.hasOwn(entry, name))?.[name];
+    assert.ok(element, name);
+    return element;
+  };
+  const bench = slice("RecordBenchReading");
+  const pending = slice("FindPendingNotices");
+  const notify = slice("SendPickupNotice");
+  assert.ok(
+    bench.events?.every((fact) => !Object.hasOwn(fact, "PickupNoticeRecorded")),
+  );
+  assert.equal(Object.hasOwn(pending, "command"), false);
+  const given = (entry: Spec, event: string) =>
+    entry.given.some((fact) => Object.hasOwn(fact, event));
+  const issuing = notify.specs.find(
+    (entry) =>
+      given(entry, "LampCleared") &&
+      !given(entry, "PickupNoticeRecorded") &&
+      entry.then.length > 0,
+  );
+  assert.ok(issuing);
+  const repair = issuing.given.find(
+    (fact) => fact.RepairRecorded,
+  )?.RepairRecorded;
+  assert.ok(repair);
+  assert.deepEqual(issuing.then, [
+    { SendPickupNotice: { Tag: repair.Tag, Address: repair.Address } },
+  ]);
+  assert.ok(
+    pending.specs.some(
+      (entry) =>
+        given(entry, "PickupNoticeRecorded") &&
+        entry.then[0]?.PendingNotices?.Pending === false,
+    ),
+  );
+  assert.ok(
+    notify.specs.some(
+      (entry) => given(entry, "LampFailed") && entry.then.length === 0,
+    ),
+  );
+  assert.ok(
+    notify.specs.some(
+      (entry) =>
+        given(entry, "PickupNoticeRecorded") && entry.then.length === 0,
+    ),
+  );
+  for (const { specs } of [pending, notify]) {
+    assert.ok(specs.every((entry) => !Object.hasOwn(entry, "when")));
+  }
 });

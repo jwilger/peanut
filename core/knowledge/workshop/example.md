@@ -13,7 +13,9 @@ Owner's address:   [toni@example.invalid]       R-27  toni@example.invalid
 [Record intake]                                 (Cleared by the bench)
 ```
 
-**Propose and test a difference.** Two identical lamps are on the bench. The technician's report has a pass/fail reading but no tag. Which lamp should clear? The stakeholder says the technician scans the paper tag along with the reading. Establish the tag on the incoming report, intake record and pending row. Don't use a scenario that magically knows which lamp passed. A separate question: is a failed lamp eligible for pickup? Here the stakeholder says no, even when the tag and address are present. That's a rule, not a missing input. Ask what happens if an old tag is reported or a notice run repeats. This example uses historical intake records for matching, rejects unknown tags, and uses the recorded notice to remove the row. It does not settle external send failures or claim production readiness.
+**Find the missing source.** Two identical lamps are on the bench. The technician's report has a pass/fail reading but no tag. Mark the tag as unknown on the proposed bench card and ask how the technician identifies the lamp. Until answered, don't save a `given` that supplies a guessed tag or a made-up matching event. Here the stakeholder says the technician scans the paper tag along with the reading. Now establish that input and match it to the intake record. The address already comes from that record, so no address lookup or new question is needed.
+
+**Find the two decisions.** Clearing the right lamp does not mean a notice was sent. A new clearance makes that tag pending, with the address from intake. The worker issues a notice command for that pending tag; a failed lamp or an already recorded notice for the tag means do nothing. The view keeps a pending flag for each tag; the worker's list displays only pending tags. Merely reading that list does not send a notice. If the volunteer were just displaying the result of intake, no worker or second command would be needed. Sending failures and simultaneous attempts are not settled here.
 
 Here is a small TEML model of the example. It starts at intake, so the issued paper tag and owner-provided address are explicit inputs. The field names aren't proof of a source: the people and messages above explain the origins.
 
@@ -26,7 +28,7 @@ screens:
 systems: [SafetyBench]
 automations: [NoticeWorker]
 views:
-  - PendingNotices: { Tag: s, Address: s }
+  - PendingNotices: { Tag: s, Address: s, Pending: bool }
 slices:
   - RecordIntake:
       trigger: { screen: CounterCard }
@@ -49,15 +51,18 @@ slices:
       views: [PendingNotices]
       specs:
         - name: A passing reading clears the matching repair
-          given: [{ RepairRecorded: { Tag: R-27, Address: toni@example.invalid } }]
+          given:
+            [{ RepairRecorded: { Tag: R-27, Address: toni@example.invalid } }]
           when: { RecordBenchReading: { Tag: R-27, Passed: true } }
           then: [{ LampCleared: { Tag: R-27 } }]
         - name: A failed lamp is not cleared
-          given: [{ RepairRecorded: { Tag: R-27, Address: toni@example.invalid } }]
+          given:
+            [{ RepairRecorded: { Tag: R-27, Address: toni@example.invalid } }]
           when: { RecordBenchReading: { Tag: R-27, Passed: false } }
           then: [{ LampFailed: { Tag: R-27 } }]
         - name: A passing reading for an unrecorded tag doesn't clear another lamp
-          given: [{ RepairRecorded: { Tag: R-27, Address: toni@example.invalid } }]
+          given:
+            [{ RepairRecorded: { Tag: R-27, Address: toni@example.invalid } }]
           when: { RecordBenchReading: { Tag: R-28, Passed: true } }
           then: [{ error: UnknownRepairTag }]
   - FindPendingNotices:
@@ -68,7 +73,25 @@ slices:
           given:
             - RepairRecorded: { Tag: R-27, Address: toni@example.invalid }
             - LampCleared: { Tag: R-27 }
-          then: [{ PendingNotices: { Tag: R-27, Address: toni@example.invalid } }]
+          then:
+            [
+              {
+                PendingNotices:
+                  { Tag: R-27, Address: toni@example.invalid, Pending: true },
+              },
+            ]
+        - name: The tag is no longer pending after a notice is recorded
+          given:
+            - RepairRecorded: { Tag: R-27, Address: toni@example.invalid }
+            - LampCleared: { Tag: R-27 }
+            - PickupNoticeRecorded: { Tag: R-27 }
+          then:
+            [
+              {
+                PendingNotices:
+                  { Tag: R-27, Address: toni@example.invalid, Pending: false },
+              },
+            ]
   - SendPickupNotice:
       trigger: { automation: NoticeWorker }
       command:
@@ -81,7 +104,13 @@ slices:
           given:
             - RepairRecorded: { Tag: R-27, Address: toni@example.invalid }
             - LampCleared: { Tag: R-27 }
-          then: [{ SendPickupNotice: { Tag: R-27, Address: toni@example.invalid } }]
+          then:
+            [{ SendPickupNotice: { Tag: R-27, Address: toni@example.invalid } }]
+        - name: A failing reading makes no notice pending
+          given:
+            - RepairRecorded: { Tag: R-27, Address: toni@example.invalid }
+            - LampFailed: { Tag: R-27 }
+          then: []
         - name: No repeat once the notice is recorded
           given:
             - RepairRecorded: { Tag: R-27, Address: toni@example.invalid }
