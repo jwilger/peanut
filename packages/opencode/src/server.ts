@@ -1,4 +1,7 @@
 import { Plugin } from "@opencode/plugin";
+import { Plugin as EffectPlugin } from "@opencode/plugin/effect";
+import { fromPromise } from "@opencode/plugin/promise/adapter";
+import { Effect } from "effect";
 import { Type } from "typebox";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -78,6 +81,7 @@ import {
   type OpenCodeModel,
 } from "./thinking.ts";
 import { opencodeClassifierPort } from "./triage.ts";
+import { workshopTool, type WorkshopGuard } from "./workshop.ts";
 
 export type OpenCodePeanutOptions = {
   agentDir?: string;
@@ -119,7 +123,10 @@ function splitModelKey(modelKey: string) {
   };
 }
 
-export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
+export function createPeanutSetup(
+  options: OpenCodePeanutOptions,
+  registerWorkshop: (guard: WorkshopGuard) => void,
+) {
   return Plugin.define({
     id: "peanut",
     async setup(ctx) {
@@ -206,6 +213,19 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           // Never fail a turn on permission sync; execution hooks still enforce.
         }
       }
+
+      registerWorkshop(async (sessionID) => {
+        await hydrateSetup(sessionID);
+        if (
+          children.has(sessionID) ||
+          setup.has(sessionID) ||
+          !isTrusted() ||
+          !getState(sessionID).active?.role.tools.includes("workshop")
+        )
+          throw new Error(
+            "Workshop tools require an active facilitator in a trusted project, outside setup.",
+          );
+      });
 
       const getState = (sessionID: string): SessionState => {
         let state = sessions.get(sessionID);
@@ -1482,6 +1502,7 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           if (guidance) {
             delete event.tools.switch_role;
             delete event.tools.conclude;
+            delete event.tools.workshop;
             event.system.push({ type: "text", text: guidance });
             return;
           }
@@ -1494,6 +1515,8 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
           if (!auto) delete event.tools.switch_role;
 
           const state = getState(event.sessionID);
+          if (!state.active?.role.tools.includes("workshop"))
+            delete event.tools.workshop;
           if (!state.active) {
             delete event.tools.conclude;
             if (auto) event.system.push({ type: "text", text: coordination });
@@ -1638,6 +1661,28 @@ export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
         }
       };
     },
+  });
+}
+
+export function createPeanutPlugin(options: OpenCodePeanutOptions = {}) {
+  return EffectPlugin.define({
+    id: "peanut",
+    effect: (ctx) =>
+      Effect.gen(function* () {
+        let guard: WorkshopGuard | undefined;
+        yield* fromPromise(
+          createPeanutSetup(options, (value) => {
+            guard = value;
+          }),
+        ).effect(ctx);
+        if (!guard) throw Error("Workshop registration is missing.");
+        const tool = workshopTool(
+          ctx.location.directory,
+          guard,
+          ctx.permission.assert,
+        );
+        yield* ctx.tool.transform((editor) => editor.add(tool));
+      }),
   });
 }
 

@@ -34,8 +34,11 @@ test("full lifecycle fits starting context limits and has no pinned models", () 
     const limit = role.name === "project-manager" ? 6500 : 5000;
     assert.ok(Buffer.byteLength(role.prompt) < limit, role.name);
   }
-  for (const file of readdirSync("core/knowledge"))
-    assert.ok(statSync(`core/knowledge/${file}`).size < 1500, file);
+  for (const entry of readdirSync("core/knowledge", { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const bytes = statSync(`core/knowledge/${entry.name}`).size;
+    assert.ok(bytes < 1500, entry.name);
+  }
   for (const file of [
     "packages/pi/index.ts",
     ...[

@@ -40,6 +40,11 @@ import {
   requiresPrompt,
 } from "peanut-core/coordinator";
 import { piToolMap } from "peanut-core/host";
+import {
+  runWorkshop,
+  workshopDescription,
+  workshopParameters,
+} from "peanut-core/workshop";
 import type { Settings } from "peanut-core/session";
 import { run } from "./src/session.ts";
 import { projectInit } from "./src/init.ts";
@@ -228,6 +233,16 @@ export function register(
     } else if (!on && added.delete(name) && tools.delete(name))
       pi.setActiveTools([...tools]);
   }
+  function showWorkshop(on: boolean) {
+    if (on) setTool("workshop", true);
+    else {
+      // Registered extension tools may start active before the first turn.
+      const tools = pi.getActiveTools();
+      if (tools.includes("workshop"))
+        pi.setActiveTools(tools.filter((name) => name !== "workshop"));
+      added.delete("workshop");
+    }
+  }
   pi.registerCommand("peanut", {
     description:
       "setup [request] | init [project request] | review | done | manual | models | report",
@@ -300,6 +315,7 @@ export function register(
       else pi.setThinkingLevel(original.thinking ?? "off");
     }
     setTool("conclude", false);
+    showWorkshop(false);
     original = undefined;
     active = undefined;
     ctx.ui.setStatus("peanut", undefined);
@@ -322,6 +338,7 @@ export function register(
     original ??= before;
     if (!active) setTool("conclude", true);
     active = { role, base, concluded: false };
+    showWorkshop(role.tools.includes("workshop"));
     pi.setThinkingLevel(pick.thinking);
     ctx.ui.setStatus("peanut", role.name);
     return { from: s.current, to: pick.model, thinking: pick.thinking };
@@ -371,6 +388,11 @@ export function register(
   const coordination = buildCoordinationPrompt(interactive, piToolMap);
   pi.on("before_agent_start", (event, ctx) => {
     const guidance = chat.guidance();
+    showWorkshop(
+      !guidance &&
+        Boolean(active?.role.tools.includes("workshop")) &&
+        ctx.isProjectTrusted(),
+    );
     if (guidance) {
       setTool("switch_role", false);
       return { systemPrompt: event.systemPrompt + "\n" + guidance };
@@ -464,6 +486,28 @@ export function register(
   const names = [...roles.values()]
     .filter((r) => r.mode === "dispatched" && r.verify === "independent")
     .map((r) => r.name);
+  pi.registerTool({
+    name: "workshop",
+    label: "Event Modeling workshop",
+    description: workshopDescription,
+    parameters: workshopParameters,
+    async execute(_id, input, signal, _update, ctx) {
+      const result =
+        active?.role.tools.includes("workshop") &&
+        !chat.guidance() &&
+        ctx.isProjectTrusted()
+          ? await runWorkshop(ctx.cwd, input, { signal })
+          : {
+              text: "Workshop tools require an active facilitator in a trusted project, outside setup.",
+              isError: true,
+            };
+      return {
+        content: [{ type: "text", text: result.text }],
+        details: {},
+        isError: result.isError,
+      };
+    },
+  });
   pi.registerTool({
     name: "dispatch",
     label: "Dispatch",

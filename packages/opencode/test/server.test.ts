@@ -11,9 +11,33 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { Plugin } from "@opencode/plugin";
-import { createPeanutPlugin } from "../src/server.ts";
+import { Tool } from "@opencode/plugin/effect";
+import { Context, Effect } from "effect";
+import { createPeanutSetup } from "../src/server.ts";
 import { stripProjectInstructions } from "../src/child.ts";
 import { availableChatModels } from "../src/thinking.ts";
+import { workshopTool, type WorkshopGuard } from "../src/workshop.ts";
+
+type NativeRead = (path: string) => Tool.Result;
+function nativeText(path: string, text: string): Tool.Result {
+  const lines = text ? text.trimEnd().split("\n").length : 0;
+  return {
+    content: [
+      {
+        type: "text",
+        text: `Read file ${path}, ${lines ? `lines 1-${lines}` : "0 lines"}\n`,
+      },
+    ],
+    output: { type: "text", offset: 1, content: text },
+    metadata: { truncated: false },
+  };
+}
+
+const ActiveRead = Context.Reference<NativeRead>("fixture/ActiveRead", {
+  defaultValue: () => () => {
+    throw Error("Fixture read needs the active environment");
+  },
+});
 
 type ToolDef = {
   name: string;
@@ -27,6 +51,7 @@ type ToolDef = {
       messageID: string;
       id: string;
       signal: AbortSignal;
+      nativeRead?: NativeRead;
       progress: () => Promise<void>;
     },
   ) => Promise<{ content?: string; metadata?: Record<string, unknown> }>;
@@ -71,6 +96,8 @@ function createHarness(
     onDecisions,
     storage,
     sharedDirs,
+    workspaceID,
+    onWorkshopPermission,
   }: {
     onChildPrompt?: (
       sessionID: string,
@@ -80,6 +107,8 @@ function createHarness(
     onDecisions?: (input: unknown) => Promise<unknown>;
     storage?: Map<string, unknown>;
     sharedDirs?: { cwd: string; agentDir: string };
+    workspaceID?: string;
+    onWorkshopPermission?: () => Effect.Effect<void>;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "opencode-peanut-"));
@@ -182,6 +211,7 @@ function createHarness(
       app: { version: "2.6.7" },
       location: {
         directory: cwd,
+        workspaceID,
         project: { id: "proj_1", directory: cwd, canonical: cwd },
       },
       options: {},
@@ -308,6 +338,29 @@ function createHarness(
         },
       },
       permission: {
+        assert: async ({
+          sessionID,
+          action,
+          resources,
+        }: {
+          sessionID: string;
+          action: string;
+          resources: string[];
+        }) => {
+          const rules = sessionMap.get(sessionID)?.permissions;
+          for (const name of resources) {
+            if (
+              Array.isArray(rules) &&
+              rules.some(
+                (rule: { action: string; resource: string; effect: string }) =>
+                  rule.action === action &&
+                  rule.resource === name &&
+                  rule.effect === "deny",
+              )
+            )
+              throw new Error(`Permission denied: ${name}`);
+          }
+        },
         hook: async (name: string, cb: (e: any) => Promise<void> | void) => {
           if (name === "evaluate") hooks.permission.push(cb);
           return { dispose: async () => {} };
@@ -400,6 +453,7 @@ function createHarness(
         name: string,
         input: unknown,
         signal = new AbortController().signal,
+        nativeRead?: NativeRead,
       ) => {
         const def = tools.get(name);
         assert.ok(def, `Missing tool ${name}`);
@@ -421,6 +475,7 @@ function createHarness(
             messageID: "m1",
             id: "c1",
             signal,
+            nativeRead,
             progress: async () => {},
           });
           for (const cb of hooks.toolAfter) {
@@ -474,6 +529,7 @@ function createHarness(
           "patch",
           "shell",
           "dispatch",
+          "workshop",
           "conclude",
           "switch_role",
           "finish",
@@ -517,12 +573,86 @@ function createHarness(
     return harness;
   };
   const harness = build();
-  const plugin = createPeanutPlugin({ agentDir });
+  let workshopGuard: WorkshopGuard | undefined;
+  const plugin = createPeanutSetup({ agentDir }, (guard) => {
+    workshopGuard = guard;
+  });
   return {
     harness,
     start: async () => {
       const cleanup = await plugin.setup(harness.ctx);
       if (cleanup) t.after(() => cleanup());
+      assert.ok(workshopGuard);
+      const workshop = workshopTool(cwd, workshopGuard, (request) => {
+        const configured = harness.sessionMap.get(
+          request.sessionID,
+        )?.permissions;
+        if (
+          Array.isArray(configured) &&
+          configured.some(
+            (rule: { action: string; resource: string; effect: string }) =>
+              rule.action === request.action &&
+              rule.resource === "*" &&
+              request.resources.includes(rule.resource) &&
+              rule.effect === "ask",
+          ) &&
+          onWorkshopPermission
+        )
+          return onWorkshopPermission();
+        return Effect.void;
+      });
+      harness.tools.set(workshop.name, {
+        ...workshop,
+        execute: async (
+          input,
+          { nativeRead, signal, progress: _progress, ...fields },
+        ) => {
+          // SAFETY: this fixture supplies plain string IDs in place of OpenCode brands.
+          const context = {
+            ...fields,
+            progress: () => Effect.void,
+            tool: {
+              call: (name: string, args: { path: string }) =>
+                Effect.gen(function* () {
+                  assert.equal(name, "read");
+                  const read = yield* ActiveRead;
+                  const relative = args.path.replace(/^\.\//, "");
+                  const permission = {
+                    sessionID: fields.sessionID,
+                    agent: fields.agent,
+                    action: "read",
+                    resources: [relative],
+                    save: [],
+                    source: {
+                      type: "tool",
+                      messageID: fields.messageID,
+                      id: fields.id,
+                    },
+                  } as Parameters<typeof harness.ctx.permission.assert>[0];
+                  yield* Effect.tryPromise({
+                    try: () => harness.ctx.permission.assert(permission),
+                    catch: (error) =>
+                      new Tool.Error({ message: String(error) }),
+                  });
+                  return read(args.path);
+                }),
+            },
+          } as unknown as Tool.Context;
+          const active =
+            nativeRead ??
+            ((path) => nativeText(path, readFileSync(join(cwd, path), "utf8")));
+          const result = await Effect.runPromise(
+            workshop
+              .execute(input, context)
+              .pipe(Effect.provideService(ActiveRead, active)),
+            { signal },
+          );
+          return {
+            content:
+              typeof result.content === "string" ? result.content : undefined,
+          };
+        },
+      });
     },
   };
 }
@@ -577,6 +707,326 @@ test("/peanut report history delivers long output without admitting model input"
   );
   assert.deepEqual(harness.prompts, []);
   assert.deepEqual(harness.sessionMap.get("ses_a")!.messages, []);
+});
+
+test("local workshop tools belong only to the active facilitator session", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(join(harness.cwd, "lantern.yaml"), "slices: []\n");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  await start();
+  assert.equal("workshop" in (await harness.evalContext("ses_a")).tools, false);
+  const adopted = await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop rehearsal",
+  });
+  assert.match(adopted.content ?? "", /adopted facilitator/);
+  assert.equal("workshop" in (await harness.evalContext("ses_a")).tools, true);
+  assert.equal("workshop" in (await harness.evalContext("ses_b")).tools, false);
+  assert.match(
+    (
+      await harness.callTool("ses_a", "workshop", {
+        action: "check",
+        root: "lantern.yaml",
+      })
+    ).content ?? "",
+    /lantern\.yaml \(sketch\)/,
+  );
+  await assert.rejects(
+    harness.callTool("ses_b", "workshop", { action: "guide" }),
+    /active facilitator/,
+  );
+});
+
+test("workshop validates the active OpenCode environment, not the server checkout", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(join(harness.cwd, "model.yaml"), "slices: [\n");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  await start();
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  const read: string[] = [];
+  const root =
+    "apiVersion: teml.org/v-beta-001\nmetadata: { name: Workshop }\ninclude: [parts/work.yaml]\n";
+  const part =
+    "slices:\n  - RemoteWork:\n      events:\n        - WorkRecorded: { id: s }\n";
+  const files = new Map([
+    ["./model.yaml", root],
+    ["./parts/work.yaml", part],
+    ["./earlier/model.yaml", root],
+    ["./earlier/parts/work.yaml", part.replace("id: s", "ticket: s")],
+  ]);
+  const activeRead: NativeRead = (path) => {
+    read.push(path);
+    const content = files.get(path);
+    assert.ok(content);
+    return nativeText(path, content);
+  };
+  const workshop = (action: "check" | "render" | "diff") =>
+    harness.callTool(
+      "ses_a",
+      "workshop",
+      {
+        action,
+        root: "model.yaml",
+        ...(action === "diff" ? { before: "earlier/model.yaml" } : {}),
+      },
+      undefined,
+      activeRead,
+    );
+  assert.match(
+    (await workshop("check")).content ?? "",
+    /without scenarios: RemoteWork/,
+  );
+  const render = await workshop("render");
+  const svg = /^Local SVG on OpenCode server: (.*\.svg)$/m.exec(
+    render.content ?? "",
+  )?.[1];
+  assert.ok(svg);
+  t.after(() => rmSync(join(svg, ".."), { force: true, recursive: true }));
+  assert.match(readFileSync(svg, "utf8"), /Work ?Recorded/);
+  assert.match(
+    (await workshop("diff")).content ?? "",
+    /^\+.*WorkRecorded: \{ id: s \}/m,
+  );
+  assert.deepEqual(read, [
+    "./model.yaml",
+    "./parts/work.yaml",
+    "./model.yaml",
+    "./parts/work.yaml",
+    "./model.yaml",
+    "./parts/work.yaml",
+    "./earlier/model.yaml",
+    "./earlier/parts/work.yaml",
+  ]);
+});
+
+test("workshop refuses native filename substitutions in its active environment", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  await start();
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  const draft =
+    "apiVersion: teml.org/v-beta-001\nmetadata: { name: Workshop }\nslices: []\n";
+  const requests: string[] = [];
+  const alternateFiles: NativeRead = (path) => {
+    requests.push(path);
+    if (path === "./alternate/model.yaml")
+      return nativeText(path, "include: [parts/work\u00a0proof.yaml]\n");
+    return nativeText(path.replace(/^\.\//, "").replace("\u00a0", " "), draft);
+  };
+  await assert.rejects(
+    harness.callTool(
+      "ses_a",
+      "workshop",
+      {
+        action: "diff",
+        root: "alternate/work\u00a0proof.yaml",
+        before: "alternate/work proof.yaml",
+      },
+      undefined,
+      alternateFiles,
+    ),
+    /Cannot confirm the exact filename for alternate\/work\u00a0proof\.yaml/,
+  );
+  assert.deepEqual(requests, ["./alternate/work\u00a0proof.yaml"]);
+  requests.length = 0;
+  await assert.rejects(
+    harness.callTool(
+      "ses_a",
+      "workshop",
+      { action: "check", root: "alternate/model.yaml" },
+      undefined,
+      alternateFiles,
+    ),
+    /Cannot confirm the exact filename for alternate\/parts\/work\u00a0proof\.yaml/,
+  );
+  assert.deepEqual(requests, [
+    "./alternate/model.yaml",
+    "./alternate/parts/work\u00a0proof.yaml",
+  ]);
+});
+
+test("workshop refuses partial or non-text OpenCode reads without a server fallback", async (t) => {
+  const { harness, start } = createHarness(t, { workspaceID: "wrk_remote" });
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(join(harness.cwd, "local.yaml"), "slices: []\n");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  await start();
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  for (const evidence of [
+    {
+      output: { type: "text", offset: 1, content: "slices: []\n", next: 2 },
+      metadata: { truncated: true },
+    },
+    {
+      output: { type: "text", offset: 1, content: "slices: []\n" },
+      metadata: { truncated: true },
+    },
+    {
+      output: { type: "directory", entries: [] },
+      metadata: { truncated: false },
+    },
+    { content: "slices: []\n" },
+  ])
+    await assert.rejects(
+      harness.callTool(
+        "ses_a",
+        "workshop",
+        { action: "check", root: "local.yaml" },
+        undefined,
+        () => evidence,
+      ),
+      /Read incomplete for local\.yaml/,
+    );
+  assert.match(
+    (await harness.callTool("ses_a", "workshop", { action: "guide" }))
+      .content ?? "",
+    /workshop/i,
+  );
+});
+
+test("workshop preserves OpenCode permissions and flags failed structural checks", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  writeFileSync(join(harness.cwd, "model.yaml"), "include: [part.yaml]\n");
+  // A denied path must not report whether it exists.
+  writeFileSync(join(harness.cwd, "broken.yaml"), "slices: [\n");
+  const configured = [
+    { action: "workshop", resource: "*", effect: "ask" },
+    { action: "read", resource: "part.yaml", effect: "deny" },
+  ];
+  harness.sessionMap.get("ses_a")!.permissions = configured;
+  await start();
+  await harness.evalContext("ses_a");
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  const permissions = harness.sessionMap.get("ses_a")?.permissions;
+  assert.ok(
+    Array.isArray(permissions) &&
+      permissions.some(
+        (rule: { action: string; effect: string }) =>
+          rule.action === "workshop" && rule.effect === "ask",
+      ),
+  );
+  await assert.rejects(
+    harness.callTool("ses_a", "workshop", {
+      action: "check",
+      root: "model.yaml",
+    }),
+    /Permission denied: part\.yaml/,
+  );
+  await assert.rejects(
+    harness.callTool("ses_a", "workshop", {
+      action: "check",
+      root: "broken.yaml",
+    }),
+    /broken\.yaml.*error/i,
+  );
+});
+
+test("declining a native workshop read preserves the stop-turn defect and stops reading includes", async (t) => {
+  const { harness, start } = createHarness(t);
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  await start();
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  const declined = new Error("User declined native read");
+  const paths: string[] = [];
+  const activeRead: NativeRead = (path) => {
+    paths.push(path);
+    if (path !== "./model.yaml") throw declined;
+    return nativeText(path, "include: [declined.yaml, later.yaml]\n");
+  };
+  await assert.rejects(
+    harness.callTool(
+      "ses_a",
+      "workshop",
+      { action: "check", root: "model.yaml" },
+      undefined,
+      activeRead,
+    ),
+    (error) => error === declined,
+  );
+  assert.deepEqual(paths, ["./model.yaml", "./declined.yaml"]);
+});
+
+test("declining the outer OpenCode workshop permission prevents rendering or reading", async (t) => {
+  const declined = new Error("User declined workshop permission");
+  let asked = 0;
+  const { harness, start } = createHarness(t, {
+    onWorkshopPermission: () =>
+      Effect.sync(() => {
+        asked++;
+        throw declined;
+      }),
+  });
+  writeFileSync(join(harness.cwd, ".peanut.json"), "{}");
+  writeFileSync(
+    join(harness.agentDir, "peanut.json"),
+    JSON.stringify({ capability: { strong: ["demo/strong"] } }),
+  );
+  harness.sessionMap.get("ses_a")!.permissions = [
+    { action: "workshop", resource: "*", effect: "ask" },
+  ];
+  await start();
+  await harness.callTool("ses_a", "switch_role", {
+    role: "facilitator",
+    reason: "Workshop",
+  });
+  let reads = 0;
+  await assert.rejects(
+    harness.callTool(
+      "ses_a",
+      "workshop",
+      { action: "render", root: "model.yaml" },
+      undefined,
+      (path) => {
+        reads++;
+        return nativeText(
+          path,
+          "apiVersion: teml.org/v-beta-001\nmetadata: { name: Workshop }\nslices: []\n",
+        );
+      },
+    ),
+    (error) => error === declined,
+  );
+  assert.equal(asked, 1);
+  assert.equal(reads, 0);
 });
 
 test("OpenCode server plugin coordinates configured projects and isolates concurrent sessions", async (t) => {
