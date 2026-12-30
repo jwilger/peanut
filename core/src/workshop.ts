@@ -54,7 +54,7 @@ const disclaimer =
 type Access = {
   signal?: AbortSignal;
   authorizeRead?: (projectPath: string) => Promise<void>;
-  readText?: (projectPath: string) => Promise<string>;
+  canonicalDirectory?: boolean;
 };
 type ReadModel = (
   path: string,
@@ -151,20 +151,12 @@ async function readModel(
 }
 
 async function reader(cwd: string, access: Access): Promise<ReadModel> {
-  const { readText, signal } = access;
-  if (!readText) {
-    const project = await realpath(cwd);
-    return (path, budget) => readModel(project, path, budget, access);
-  }
-  return async (path, budget) => {
-    signal?.throwIfAborted();
-    const text = await readText(path);
-    signal?.throwIfAborted();
-    const length = Buffer.byteLength(text);
-    if (length > budget)
-      throw Error("Workshop model exceeds the 2 MiB total limit.");
-    return { text, length };
-  };
+  // A host that authorizes names in a particular directory must not resolve
+  // an alias for that directory before readModel verifies the requested path.
+  const project = access.canonicalDirectory
+    ? resolve(cwd)
+    : await realpath(cwd);
+  return (path, budget) => readModel(project, path, budget, access);
 }
 
 async function capture(path: string, read: ReadModel, strictIncludes = false) {
